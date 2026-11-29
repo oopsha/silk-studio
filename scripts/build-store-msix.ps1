@@ -19,7 +19,9 @@ $app = Join-Path $repo 'apps\silk-zip'
 $store = Join-Path $app 'store'
 $release = Join-Path $repo 'target\release'
 $out = Join-Path $repo 'target\store'
-$layout = Join-Path $out 'layout'
+# A test install runs from `layout`, and Explorer keeps its DLL in use; a build only for upload
+# is staged elsewhere so that it never touches the installed files.
+$layout = Join-Path $out $(if ($Register) { 'layout' } else { 'pack' })
 
 function Invoke-Checked([string]$what) {
     if ($LASTEXITCODE -ne 0) { throw "$what failed (exit $LASTEXITCODE)" }

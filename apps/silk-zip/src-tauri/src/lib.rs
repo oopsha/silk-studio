@@ -9,6 +9,8 @@ mod shell_menu;
 mod settings;
 mod store;
 mod window_layout;
+#[cfg(windows)]
+mod webview2;
 
 use tauri::Manager;
 #[cfg(target_os = "windows")]
@@ -152,6 +154,10 @@ pub fn run() {
     if shell_menu::handle_args() {
         return;
     }
+    #[cfg(windows)]
+    if !webview2::available() {
+        return;
+    }
     let request = launch::from_environment();
     // The folder dialog opens at once; the app starts hidden behind it meanwhile.
     let mut pending = folder_picker::PendingFolder::default();
@@ -198,6 +204,7 @@ pub fn run() {
             file_assoc::file_associations,
             file_assoc::set_file_associations,
             file_assoc::open_default_apps_settings,
+            file_assoc::default_apps_by_file_type,
             archive::new_window,
             archive::exit_app,
             archive::archive_save_as,

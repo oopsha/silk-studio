@@ -40,6 +40,7 @@ export const EN: Record<string, string> = {
   "홈페이지": "Home Page",
   "실크 스튜디오": "Silk Studio",
   "개인정보 처리방침": "Privacy Policy",
+  "Windows 10에서는 열린 화면 아래의 \"파일 형식별 기본 앱 선택\"에서 확장자마다 Silk Zip을 선택하세요.": "On Windows 10, use \"Choose default apps by file type\" at the bottom of the page that opens, and select Silk Zip for each extension.",
   "오픈 소스 라이선스": "Open Source Licenses",
   "라이선스 문서를 읽지 못했습니다.": "Could not read the licence notices.",
   "불러오는 중…": "Loading…",

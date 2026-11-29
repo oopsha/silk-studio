@@ -264,6 +264,21 @@ pub fn set_file_associations(extensions: Vec<String>) -> Result<Vec<Association>
     }
 }
 
+/// True on Windows 10, whose settings open only the general "default apps" page: the link to one
+/// app's page (`registeredAppUser`) needs Windows 11, builds 22000 and later.
+#[tauri::command]
+pub fn default_apps_by_file_type() -> bool {
+    #[cfg(windows)]
+    return winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .and_then(|key| key.get_value::<String, _>("CurrentBuildNumber"))
+        .ok()
+        .and_then(|build| build.parse::<u32>().ok())
+        .is_some_and(|build| build < 22000);
+    #[cfg(not(windows))]
+    false
+}
+
 #[tauri::command]
 pub fn open_default_apps_settings() -> Result<(), String> {
     #[cfg(windows)]

@@ -20,6 +20,8 @@ export default function FileAssociationSettings() {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // Windows 10 cannot open this app's own page of the default apps settings; say where to go.
+  const [byFileType, setByFileType] = useState(false);
 
   const show = (list: Association[]) => {
     setItems(list);
@@ -29,6 +31,7 @@ export default function FileAssociationSettings() {
   useEffect(() => {
     if (!windows) return;
     void invoke<Association[]>("file_associations").then(show);
+    void invoke<boolean>("default_apps_by_file_type").then(setByFileType).catch(() => undefined);
     // The default app is changed outside the app: refresh the badges on return, keeping unsaved checks.
     const refresh = () => void invoke<Association[]>("file_associations").then(setItems);
     window.addEventListener("focus", refresh);
@@ -104,6 +107,7 @@ export default function FileAssociationSettings() {
         </button>
         {message && <span className="zip-assoc__message">{message}</span>}
       </div>
+      {byFileType ? <p className="zip-assoc__note">{tr("Windows 10에서는 열린 화면 아래의 \"파일 형식별 기본 앱 선택\"에서 확장자마다 Silk Zip을 선택하세요.")}</p> : null}
     </section>
   );
 }
