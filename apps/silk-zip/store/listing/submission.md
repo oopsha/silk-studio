@@ -8,7 +8,7 @@
 - 범주: 유틸리티 및 도구
 - 개인정보처리방침: https://silkstudio.co.kr/silk-zip/privacy/ (영어: https://silkstudio.co.kr/en/silk-zip/privacy/)
 - 웹사이트: https://silkstudio.co.kr/silk-zip/
-- 지원 연락처: 직접 입력
+- 지원 연락처: https://silkstudio.co.kr/silk-zip/support/ (영어: https://silkstudio.co.kr/en/silk-zip/support/)
 
 ## 패키지
 - `target\store\SilkZip_1.1.0.0_x64.msix` (서명하지 않고 업로드)
