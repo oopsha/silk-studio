@@ -14,7 +14,7 @@
 - `target\store\SilkZip_1.1.0.0_x64.msix` (서명하지 않고 업로드)
 
 ## 제출 옵션
-- 게시: 수동 게시 (심사 통과 후 직접 게시)
+- 게시: 인증 통과 즉시 게시 (공개 시점을 맞춰야 하면 보류)
 
 ## 제한된 기능 사용 사유 (영어, 그대로 붙여넣기)
 
@@ -22,7 +22,9 @@
 Silk Zip is a Win32 desktop archive utility. It needs full trust to read and write the archives and folders the user selects anywhere on their computer, and to provide its File Explorer context menu.
 
 ### unvirtualizedResources
-Silk Zip lets the user choose, extension by extension, which archive types open with the app (Settings > File associations). To do this it writes per-user registry entries under HKEY_CURRENT_USER: its ProgIDs and OpenWithProgids entries under Software\Classes, and its entry for Windows Default Apps (Software\SilkZip\Capabilities and Software\RegisteredApplications). It also stores the display language under Software\SilkZip so that the File Explorer menu uses the same language as the app. File Explorer and Windows Settings must be able to see these values, so registry write virtualization is disabled. The association entries are written only when the user applies a selection, are removed when the user clears it, and require no administrator rights. The app does not change machine-wide settings and does not override the user's default app choice.
+입력 칸은 약 500자에서 잘립니다.
+
+Silk Zip lets users choose which archive types open with it (Settings > File associations). It writes per-user (HKCU) entries: ProgIDs and OpenWithProgids under Software\Classes, Software\SilkZip (Default Apps data, display language) and Software\RegisteredApplications. Explorer and Windows Settings must see them, so registry virtualization is off. Associations are written only when the user applies them, and removed when cleared. No admin rights needed.
 
 ## 심사 참고 사항 (영어, 그대로 붙여넣기)
 No account or sign-in is required.
