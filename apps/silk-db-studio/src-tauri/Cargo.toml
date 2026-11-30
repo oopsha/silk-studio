@@ -1,6 +1,6 @@
 [package]
 name = "silk-db-studio"
-version = "0.1.44"
+version = "0.1.45"
 description = "Silk DB Studio"
 authors = ["oopsha"]
 edition = "2021"
