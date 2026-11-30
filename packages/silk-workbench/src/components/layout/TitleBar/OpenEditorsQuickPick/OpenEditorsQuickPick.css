@@ -135,6 +135,27 @@
   text-overflow: ellipsis;
 }
 
+/* Editor rows: a fixed-width name column so every connection name starts at the same x. */
+.quick-input-list-label.quick-input-list-label--tab {
+  flex: 0 0 50%;
+  min-width: 0;
+}
+
+.quick-input-list-description {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-left: 8px;
+  overflow: hidden;
+  color: var(--color-description);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.quick-input-list-row--focused .quick-input-list-description {
+  color: var(--color-quick-input-list-focus-foreground);
+  opacity: 0.8;
+}
+
 .quick-input-list-label--preview {
   font-style: italic;
 }

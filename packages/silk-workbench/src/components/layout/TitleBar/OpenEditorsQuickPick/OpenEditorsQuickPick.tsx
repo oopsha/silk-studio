@@ -206,9 +206,12 @@ function OpenEditorsQuickPick() {
                       <Codicon name={codiconForLanguage(tab.languageId)} />
                     </span>
                     <span
-                      className={`quick-input-list-label${tab.isPreview ? " quick-input-list-label--preview" : ""}`}
+                      className={`quick-input-list-label quick-input-list-label--tab${tab.isPreview ? " quick-input-list-label--preview" : ""}`}
                     >
                       {tab.label}
+                    </span>
+                    <span className="quick-input-list-description">
+                      {tab.description}
                     </span>
                     {tab.isDirty ? (
                       <span className="quick-input-list-dirty" aria-hidden />
