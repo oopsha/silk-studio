@@ -89,4 +89,16 @@ describe("resolveIdentifierAtPosition", () => {
     });
     expect(result).toEqual({ database: null, qualifier: null, name: "TRAN_LOG" });
   });
+
+  it("keeps the database when the schema is omitted (db..table), from either segment", () => {
+    const omitted = fakeModel("SELECT * FROM SW_TRLOG..ACCOUNT_LOG");
+    // "SW_TRLOG" = 15-23, "ACCOUNT_LOG" = 25-36
+    for (const column of [18, 29]) {
+      expect(resolveIdentifierAtPosition(omitted, { lineNumber: 1, column })).toEqual({
+        database: "SW_TRLOG",
+        qualifier: null,
+        name: "ACCOUNT_LOG",
+      });
+    }
+  });
 });

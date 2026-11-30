@@ -63,11 +63,17 @@ type UpdateEligibilityOptions = {
 };
 
 function resolveExplicitSchemaName(
-  tableRef: { schema: string | null; table: string },
+  tableRef: { catalog: string | null; schema: string | null; table: string },
   connectionId?: string | null,
 ): string {
   if (tableRef.schema?.trim()) {
     return tableRef.schema.trim();
+  }
+
+  // `database..table`: the session's default schema belongs to the current database, not this
+  // one. The generated SQL must be fully qualified, or it would target the current database.
+  if (tableRef.catalog?.trim()) {
+    return "dbo";
   }
 
   const profile = connectionId

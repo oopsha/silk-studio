@@ -59,6 +59,12 @@ async function resolveGoToDefinitionTarget(
     );
     return found ? { ...found, catalog } : null;
   }
+  if (catalog) {
+    // `db..table`: SQL Server resolves the omitted schema to the default one (normally dbo).
+    // Loading it also loads the objects, which a schema-less catalog search would not.
+    const inDefaultSchema = await findObjectAcrossSchemas(profileId, identifier.name, "dbo", catalog);
+    if (inDefaultSchema) return { ...inDefaultSchema, catalog };
+  }
   const found = await findObjectAcrossSchemas(profileId, identifier.name, null, catalog);
   return found ? { ...found, catalog } : null;
 }

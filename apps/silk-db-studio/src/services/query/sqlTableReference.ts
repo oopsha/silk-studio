@@ -135,7 +135,7 @@ export function parseSingleTableFromSelect(sql: string): SqlTableReference | nul
   const { parts } = chain;
   return {
     catalog: parts.length >= 3 ? parts[parts.length - 3] : null,
-    schema: parts.length >= 2 ? parts[parts.length - 2] : null,
+    schema: parts.length >= 2 ? parts[parts.length - 2] || null : null,
     table: parts[parts.length - 1],
   };
 }
@@ -181,6 +181,12 @@ function readDottedIdentifierChain(
     const dotMatch = /^\s*\.\s*/.exec(text.slice(pos));
     if (!dotMatch) break;
     pos += dotMatch[0].length;
+    // `database..table` (SQL Server): keep an empty segment for the omitted schema.
+    const secondDot = parts.length === 1 ? /^\.\s*/.exec(text.slice(pos)) : null;
+    if (secondDot) {
+      parts.push("");
+      pos += secondDot[0].length;
+    }
   }
   return parts.length > 0 ? { parts, end: pos } : null;
 }

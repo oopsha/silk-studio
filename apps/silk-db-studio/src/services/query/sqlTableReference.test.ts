@@ -161,4 +161,14 @@ SELECT T1.*
       parseSingleTableFromSelect("SELECT * FROM T1 WHERE NOTE = '--not a comment'"),
     ).toEqual({ catalog: null, schema: null, table: "T1" });
   });
+
+  it("keeps the database when the schema is omitted (database..table)", () => {
+    for (const sql of ["SELECT * FROM SW_TRLOG..ACCOUNT_LOG;", "SELECT * FROM [SW_TRLOG]..[ACCOUNT_LOG] A WHERE A.X = 1"]) {
+      expect(parseSingleTableFromSelect(sql)).toEqual({
+        catalog: "SW_TRLOG",
+        schema: null,
+        table: "ACCOUNT_LOG",
+      });
+    }
+  });
 });
