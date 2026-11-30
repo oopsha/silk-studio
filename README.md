@@ -74,12 +74,12 @@ An archive utility for Windows, free to use (at work too) with no ads. The Micro
 
 Dependency direction:
 
-```text
-silk-ui <- silk-editor <- silk-workbench <- silk-db-studio
-                    db-protocol <- silk-db-studio
-jdbc-agent <- silk-db-agent-client <- silk-db-studio (Tauri)
-silk-ui, silk-editor, silk-workbench, silk-archive <- silk-zip
-```
+| App | TypeScript packages | Rust crates |
+|---|---|---|
+| **Silk DB Studio** | `silk-ui`, `silk-editor`, `silk-workbench`, `db-protocol` | `silk-db-agent-client` (runs `jdbc-agent`), `ssh-tunnel-client`, `ssm-tunnel-client`, `silk-window-state` |
+| **Silk Zip** | `silk-ui`, `silk-editor`, `silk-workbench` | `silk-archive`, `silk-zip-menu`, `silk-window-state` |
+
+Among the shared UI packages, `silk-workbench` builds on `silk-editor`, which builds on `silk-ui`.
 
 ## Development
 

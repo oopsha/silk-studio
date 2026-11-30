@@ -74,12 +74,12 @@
 
 의존성 방향:
 
-```text
-silk-ui <- silk-editor <- silk-workbench <- silk-db-studio
-                    db-protocol <- silk-db-studio
-jdbc-agent <- silk-db-agent-client <- silk-db-studio (Tauri)
-silk-ui, silk-editor, silk-workbench, silk-archive <- silk-zip
-```
+| 앱 | TypeScript 패키지 | Rust 크레이트 |
+|---|---|---|
+| **Silk DB Studio** | `silk-ui`, `silk-editor`, `silk-workbench`, `db-protocol` | `silk-db-agent-client` (실행 대상: `jdbc-agent`), `ssh-tunnel-client`, `ssm-tunnel-client`, `silk-window-state` |
+| **실크집** | `silk-ui`, `silk-editor`, `silk-workbench` | `silk-archive`, `silk-zip-menu`, `silk-window-state` |
+
+공용 UI 패키지끼리는 `silk-workbench`가 `silk-editor`를, `silk-editor`가 `silk-ui`를 사용합니다.
 
 ## 개발
 
