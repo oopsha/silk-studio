@@ -3,10 +3,14 @@
 
 name: CI
 
+# Documentation-only changes skip CI. If CI ever becomes a required status check, revisit this:
+# a skipped run never reports, which would block docs-only pull requests.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**']
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
