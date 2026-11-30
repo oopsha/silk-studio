@@ -822,7 +822,7 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
 #ifdef _WIN32
         old_time = info.MTime;
 #else
-        timespec_To_FILETIME(info.MTime, old_time);
+        FiTime_To_FILETIME(info.MTime, old_time);
 #endif
         AString utf8_full = UnicodeStringToMultiByte(fs2us(full), CP_UTF8);
         char rename_to[4096] = {0};
