@@ -1243,6 +1243,10 @@ export const enMessages = {
         "No connection selected for this editor. Use the status bar to pick a connected profile.",
       connectionDisconnected:
         "Connection \"{name}\" is disconnected. Reconnect it in the Connections explorer.",
+      connectingNote: "Connecting to the database…",
+      connectedNote: "Database connected",
+      reconnectingNote: "Connection lost, reconnecting…",
+      reconnectedNote: "Reconnected",
       connectionReconnectFailed:
         "Reconnected check failed; please reconnect \"{name}\" manually.",
       executeFailed: "Failed to execute query.",

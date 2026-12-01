@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { tKey } from "@silk-studio/workbench/platform/i18n/activeLocale.ts";
 import { formatErrorMessage } from "../formatErrorMessage";
+import { ConnectionActivityService } from "./connectionActivityService";
 
 /**
  * Exact substring of the exception `Main.java`'s `requireSession` throws when the jdbc-agent
@@ -69,6 +70,7 @@ export async function invokeJdbcCommand<T>(
     // resolveExecutionConnection.ts's ensureExecutionConnection.
     const { ConnectionService } = await import("./connectionService");
 
+    ConnectionActivityService.report(connectionId, "reconnecting");
     try {
       await ConnectionService.reconnect(connectionId, {
         silent: true,
@@ -88,6 +90,7 @@ export async function invokeJdbcCommand<T>(
       );
     }
 
+    ConnectionActivityService.report(connectionId, "reconnected");
     return await invoke<T>(command, args);
   }
 }

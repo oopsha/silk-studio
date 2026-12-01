@@ -9,6 +9,8 @@ import type { ObjectEditorRef } from "../../services/connection/objectEditorCons
 import type { ExplorerObjectRef } from "../../services/connection/explorerObjectActions";
 import { openTableData } from "../../services/connection/openTableDataService";
 import { QueryExecutionService } from "../../services/query/queryExecutionService";
+import { QueryResultQueryService } from "../../services/query/queryResultQueryService";
+import { useRunProgress } from "../../services/query/useRunProgress";
 import { useQueryExecutionStateByOwnerId } from "../../services/query/useQueryExecutionStateByOwnerId";
 import { formatErrorMessage } from "../../services/formatErrorMessage";
 import { toStatusLabel } from "../layout/Panel/Panel";
@@ -94,6 +96,18 @@ function DataView({ objectRef, ownerId, groupId, commandEligible }: DataViewProp
     activeResultTab.result.columns.length > 0
       ? activeResultTab.result
       : null;
+  // A refresh or server sort/filter re-fetches in place without changing the session status.
+  const isReloading = useSyncExternalStore(
+    (listener) => QueryResultQueryService.onDidChange(listener),
+    () => (activeResultTab ? QueryResultQueryService.isReloading(activeResultTab.id) : false),
+    () => false,
+  );
+  const isBusy = isRunning || isReloading;
+  const { elapsed, connectionNote } = useRunProgress(`data:${ownerId}`, isBusy, objectRef.profileId);
+  const runningLabel = [
+    `${toStatusLabel("running", "", t)}${elapsed ? ` (${elapsed})` : ""}`,
+    connectionNote,
+  ].filter(Boolean).join(" · ");
   const logText = showErrorOrCancel
     ? session.output
     : (activeResultTab?.output ?? session.output);
@@ -102,15 +116,15 @@ function DataView({ objectRef, ownerId, groupId, commandEligible }: DataViewProp
     <div className="object-editor-data">
       <div className="object-editor-data__toolbar">
         <span
-          className={`object-editor-data__status object-editor-data__status--${session.status}`}
+          className={`object-editor-data__status object-editor-data__status--${isBusy ? "running" : session.status}`}
         >
-          {toStatusLabel(session.status, session.output, t)}
+          {isBusy ? runningLabel : toStatusLabel(session.status, session.output, t)}
         </span>
         <button
           type="button"
           className="object-editor-data__refresh"
           onClick={() => void runFetch()}
-          disabled={isRunning}
+          disabled={isBusy}
           title={t("common.refresh")}
           aria-label={t("common.refresh")}
         >
