@@ -117,6 +117,21 @@ function splitSqlStatementsForWriteDetection(sql: string): string[] {
   return statements;
 }
 
+/**
+ * True only when running `sql` a second time cannot change data: it starts as a query and no
+ * write keyword (or `INTO`) appears outside strings and comments. Errs towards false, e.g. for
+ * a column named `comment`, a procedure called without `EXEC`, or any unrecognised statement.
+ */
+export function isRepeatableReadSql(sql: string): boolean {
+  const code = sql.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
+  return (
+    /^[\s(]*(select|with|show|explain|describe)\b/i.test(code) &&
+    !NESTED_WRITE_SQL_PATTERN.test(code) &&
+    !/\binto\b/i.test(code) &&
+    !/;\s*\S/.test(code)
+  );
+}
+
 export function isDdlSql(sql: string): boolean {
   return DDL_SQL_PATTERN.test(stripLeadingComments(sql));
 }

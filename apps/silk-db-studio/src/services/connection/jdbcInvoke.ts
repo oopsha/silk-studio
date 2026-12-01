@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { tKey } from "@silk-studio/workbench/platform/i18n/activeLocale.ts";
 import { formatErrorMessage } from "../formatErrorMessage";
+import { isRepeatableReadSql } from "../query/sqlGuard";
 import { ConnectionActivityService } from "./connectionActivityService";
 
 /**
@@ -34,19 +35,44 @@ function isNoActiveConnectionError(error: unknown): boolean {
   return formatErrorMessage(error, "").includes(NO_ACTIVE_CONNECTION_MARKER);
 }
 
+/** Commands that change data when run: writing SQL and commit. Everything else may be repeated. */
+function isWriteCommand(command: string, args: Record<string, unknown>): boolean {
+  if (command === "connection_commit") return true;
+  return command === "query_execute" && !isRepeatableReadSql(String(args.sql ?? ""));
+}
+
+/**
+ * Why a command must not be run again after reconnecting, or null when it may be.
+ * `requireSession` fails before any SQL runs, but a connection lost *during* execution can leave
+ * the write already applied. With uncommitted changes (lost with the old session) running only
+ * the latest write would also apply a part of the user's transaction.
+ */
+function notRepeatableReason(
+  command: string,
+  args: Record<string, unknown>,
+  error: unknown,
+  hadPendingChanges: boolean,
+): string | null {
+  if (!isWriteCommand(command, args)) return null;
+  if (command === "connection_commit") return tKey("app.query.connectionLostCommit");
+  if (formatErrorMessage(error, "").includes(CONNECTION_LOST_MARKER)) {
+    return tKey("app.query.connectionLostNotRetried");
+  }
+  return hadPendingChanges ? tKey("app.query.connectionLostPendingNotRun") : null;
+}
+
 /**
  * Invokes a JDBC-session-scoped Tauri command, transparently self-healing the common case where
  * the frontend still believes `connectionId` is connected (see `ConnectionService`'s
  * `connectedProfileIds`) but the backend's in-memory JDBC session for it is actually gone —
- * e.g. after an idle-timeout tunnel drop. `requireSession` runs before any SQL/metadata work in
- * every jdbc-agent RPC handler, so retrying after a successful reconnect never risks
- * double-executing a write.
+ * e.g. after an idle-timeout tunnel drop.
  *
  * On a stale-session error: attempts exactly one silent reconnect via
  * `ConnectionService.reconnect(connectionId, { silent: true, promptForPassword: false })`, then
- * retries the original invoke exactly once. Any other error (auth failure, SQL error, network
- * error unrelated to session staleness, or a second failure after reconnect) is rethrown as-is —
- * no further retries, no backoff.
+ * retries the original invoke once — unless repeating it could apply a write twice or partially
+ * (see {@link notRepeatableReason}). Any other error (auth failure, SQL error, network error
+ * unrelated to session staleness, or a second failure after reconnect) is rethrown as-is — no
+ * further retries, no backoff.
  */
 export async function invokeJdbcCommand<T>(
   command: string,
@@ -69,6 +95,9 @@ export async function invokeJdbcCommand<T>(
     // connectionTransactionService.ts's rollbackConnection and
     // resolveExecutionConnection.ts's ensureExecutionConnection.
     const { ConnectionService } = await import("./connectionService");
+    const { ConnectionTransactionService } = await import("./connectionTransactionService");
+    // Read before reconnecting, which forgets the old session's transaction.
+    const hadPendingChanges = ConnectionTransactionService.isDirty(connectionId);
 
     ConnectionActivityService.report(connectionId, "reconnecting");
     try {
@@ -91,6 +120,16 @@ export async function invokeJdbcCommand<T>(
     }
 
     ConnectionActivityService.report(connectionId, "reconnected");
+    const reason = notRepeatableReason(command, args, error, hadPendingChanges);
+    if (reason) {
+      throw new Error(reason);
+    }
+    if (hadPendingChanges) {
+      const { AppNotificationService } = await import(
+        "@silk-studio/workbench/services/notifications/appNotificationService.ts"
+      );
+      AppNotificationService.show(tKey("app.query.connectionLostPendingDiscarded"), "error");
+    }
     return await invoke<T>(command, args);
   }
 }
