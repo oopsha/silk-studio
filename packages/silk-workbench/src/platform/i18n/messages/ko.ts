@@ -1240,6 +1240,10 @@ export const koMessages = {
       connectedNote: "DB 연결됨",
       reconnectingNote: "연결이 끊겨 다시 연결하는 중…",
       reconnectedNote: "다시 연결됨",
+      connectionLostNotRetried: "실행 중 연결이 끊겨 자동으로 다시 실행하지 않았습니다. 반영 여부를 확인한 뒤 다시 실행하세요.",
+      connectionLostPendingNotRun: "연결이 끊겨 커밋하지 않은 변경이 취소되었습니다. 이번 SQL은 실행하지 않았습니다.",
+      connectionLostCommit: "연결이 끊겨 커밋이 반영되지 않았을 수 있습니다. 데이터를 확인하세요.",
+      connectionLostPendingDiscarded: "연결이 끊겨 커밋하지 않은 변경이 취소되었습니다.",
       connectionReconnectFailed:
         "재연결 확인에 실패했습니다. \"{name}\"에 수동으로 다시 연결하세요.",
       executeFailed: "쿼리 실행에 실패했습니다.",

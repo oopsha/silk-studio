@@ -18,6 +18,16 @@ vi.mock("./connectionService", () => ({
   },
 }));
 
+const mockIsDirty = vi.fn();
+vi.mock("./connectionTransactionService", () => ({
+  ConnectionTransactionService: { isDirty: () => mockIsDirty() },
+}));
+
+const mockNotify = vi.fn();
+vi.mock("@silk-studio/workbench/services/notifications/appNotificationService.ts", () => ({
+  AppNotificationService: { show: (...args: unknown[]) => mockNotify(...args) },
+}));
+
 describe("isStaleSessionError", () => {
   it("matches jdbc-agent's requireSession exception message (string error)", async () => {
     const { isStaleSessionError } = await import("./jdbcInvoke");
@@ -51,6 +61,53 @@ describe("invokeJdbcCommand", () => {
     mockReconnect.mockReset();
     mockIsConnected.mockReset();
     mockGetProfile.mockReset();
+    mockIsDirty.mockReset();
+    mockNotify.mockReset();
+  });
+
+  const LOST = "__SILK_CONNECTION_LOST__\nConnection reset";
+  const STALE = "Connection is not open (conn-1).";
+
+  it.each([
+    ["a write lost during execution", "query_execute", "INSERT INTO t VALUES (1)", LOST, false],
+    ["a procedure call lost during execution", "query_execute", "EXEC dbo.settle", LOST, false],
+    ["a commit", "connection_commit", undefined, STALE, true],
+    ["a write while changes were uncommitted", "query_execute", "UPDATE t SET a = 1", STALE, true],
+  ])("reconnects but does not repeat %s", async (_name, command, sql, failure, dirty) => {
+    const { invokeJdbcCommand } = await import("./jdbcInvoke");
+    mockInvoke.mockRejectedValueOnce(new Error(failure));
+    mockReconnect.mockResolvedValueOnce(undefined);
+    mockIsConnected.mockReturnValueOnce(true);
+    mockIsDirty.mockReturnValue(dirty);
+
+    await expect(invokeJdbcCommand(command, { sql }, "conn-1")).rejects.toThrow();
+    expect(mockReconnect).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a query lost during execution", "SELECT * FROM t", LOST],
+    ["a write that never ran, with nothing pending", "DELETE FROM t", STALE],
+  ])("repeats %s", async (_name, sql, failure) => {
+    const { invokeJdbcCommand } = await import("./jdbcInvoke");
+    mockInvoke.mockRejectedValueOnce(new Error(failure)).mockResolvedValueOnce({ ok: true });
+    mockReconnect.mockResolvedValueOnce(undefined);
+    mockIsConnected.mockReturnValueOnce(true);
+
+    await invokeJdbcCommand("query_execute", { sql }, "conn-1");
+    expect(mockInvoke).toHaveBeenCalledTimes(2);
+    expect(mockNotify).not.toHaveBeenCalled();
+  });
+
+  it("warns that uncommitted changes were lost when a query is repeated", async () => {
+    const { invokeJdbcCommand } = await import("./jdbcInvoke");
+    mockInvoke.mockRejectedValueOnce(new Error(STALE)).mockResolvedValueOnce({ ok: true });
+    mockReconnect.mockResolvedValueOnce(undefined);
+    mockIsConnected.mockReturnValueOnce(true);
+    mockIsDirty.mockReturnValue(true);
+
+    await invokeJdbcCommand("query_execute", { sql: "SELECT 1" }, "conn-1");
+    expect(mockNotify).toHaveBeenCalledTimes(1);
   });
 
   it("returns the result directly on success, with no reconnect attempted", async () => {

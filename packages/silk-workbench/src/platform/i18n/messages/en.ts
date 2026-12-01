@@ -1247,6 +1247,10 @@ export const enMessages = {
       connectedNote: "Database connected",
       reconnectingNote: "Connection lost, reconnecting…",
       reconnectedNote: "Reconnected",
+      connectionLostNotRetried: "The connection dropped while running, so the statement was not run again. Check whether it was applied before running it again.",
+      connectionLostPendingNotRun: "The connection dropped and uncommitted changes were rolled back. This statement was not run.",
+      connectionLostCommit: "The connection dropped, so the commit may not have been applied. Check the data.",
+      connectionLostPendingDiscarded: "The connection dropped and uncommitted changes were rolled back.",
       connectionReconnectFailed:
         "Reconnected check failed; please reconnect \"{name}\" manually.",
       executeFailed: "Failed to execute query.",
