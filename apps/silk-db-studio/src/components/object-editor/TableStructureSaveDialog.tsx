@@ -8,49 +8,129 @@ import {
   formatTableStructureSaveError,
 } from "../../services/connection/tableStructureSaveService";
 import type { ColumnChange, FieldChange } from "../../services/connection/tableStructureDiff";
+import { formatColumnTypeParts } from "../../services/connection/tableColumnTypeFormat";
 import "../connections/ExplorerObjectMutationDialog.css";
 import "../plsql/PlsqlSaveDialog.css";
 import "./TableStructureSaveDialog.css";
 
 type SaveView = "changes" | "sql";
 
-function renderFieldChange(label: string, change: FieldChange<unknown> | null) {
-  if (!change) return null;
-  const before = change.before === null || change.before === undefined ? "—" : String(change.before);
-  const after = change.after === null || change.after === undefined ? "—" : String(change.after);
+type Translate = ReturnType<typeof useI18n>["t"];
+
+type ColumnSummary = {
+  key: string;
+  name: string;
+  type: string;
+  nullable: boolean;
+  defaultValue: string | null | undefined;
+  comment: string | null | undefined;
+};
+
+type FieldRow = { label: string; before: string; after: string };
+
+function display(value: string | null | undefined): string {
+  return value === null || value === undefined || value === "" ? "—" : value;
+}
+
+function yesNo(value: boolean, t: Translate): string {
+  return value ? t("app.columns.yes") : t("app.columns.no");
+}
+
+function summarize(change: ColumnChange): ColumnSummary[] {
+  if (change.op === "add") {
+    const { column } = change;
+    return [{
+      key: change.rowId,
+      name: column.name,
+      type: formatColumnTypeParts(column.typeName, column.length, column.scale),
+      nullable: column.nullable,
+      defaultValue: column.defaultValue,
+      comment: column.comment,
+    }];
+  }
+  if (change.op === "drop") {
+    const { original } = change;
+    return [{
+      key: change.rowId,
+      name: original.name,
+      type: formatColumnTypeParts(original.typeName, original.columnSize, original.decimalDigits),
+      nullable: original.nullable ?? true,
+      defaultValue: original.defaultValue,
+      comment: original.comment,
+    }];
+  }
+  return [];
+}
+
+function textRow(label: string, change: FieldChange<string | null> | null): FieldRow[] {
+  return change ? [{ label, before: display(change.before), after: display(change.after) }] : [];
+}
+
+function alterRows(change: Extract<ColumnChange, { op: "alter" }>, t: Translate): FieldRow[] {
+  return [
+    ...textRow(t("app.columns.name"), change.renamed),
+    ...textRow(t("app.columns.type"), change.type),
+    ...(change.nullable
+      ? [{
+          label: t("app.columns.nullable"),
+          before: yesNo(change.nullable.before, t),
+          after: yesNo(change.nullable.after, t),
+        }]
+      : []),
+    ...textRow(t("app.columns.defaultValue"), change.defaultValue),
+    ...textRow(t("app.columns.comment"), change.comment),
+  ];
+}
+
+/** Full definition of added or dropped columns. */
+function ColumnSummaryTable({ columns, t }: { columns: ColumnSummary[]; t: Translate }) {
   return (
-    <div className="table-structure-save-dialog__field-change">
-      {label}: <strong>{before}</strong> → <strong>{after}</strong>
-    </div>
+    <table className="table-structure-save-dialog__table">
+      <thead>
+        <tr>
+          <th>{t("app.columns.name")}</th>
+          <th>{t("app.columns.type")}</th>
+          <th>{t("app.columns.nullable")}</th>
+          <th>{t("app.columns.defaultValue")}</th>
+          <th>{t("app.columns.comment")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {columns.map((column) => (
+          <tr key={column.key}>
+            <td className="table-structure-save-dialog__strong">{display(column.name)}</td>
+            <td>{display(column.type)}</td>
+            <td>{yesNo(column.nullable, t)}</td>
+            <td>{display(column.defaultValue)}</td>
+            <td>{display(column.comment)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
-function ChangeEntry({ change }: { change: ColumnChange }) {
-  if (change.op === "add") {
-    return (
-      <div className="table-structure-save-dialog__entry">
-        <span className="table-structure-save-dialog__entry-name">{change.column.name}</span>
-      </div>
-    );
-  }
-  if (change.op === "drop") {
-    return (
-      <div className="table-structure-save-dialog__entry">
-        <span className="table-structure-save-dialog__entry-name">{change.original.name}</span>
-      </div>
-    );
-  }
+/** Before/after values of what changed on the table itself or on one column. */
+function FieldChangeTable({ title, rows, t }: { title: string; rows: FieldRow[]; t: Translate }) {
   return (
-    <div className="table-structure-save-dialog__entry">
-      <span className="table-structure-save-dialog__entry-name">
-        {change.renamed ? change.renamed.after : change.original.name}
-      </span>
-      {renderFieldChange("name", change.renamed)}
-      {renderFieldChange("type", change.type)}
-      {renderFieldChange("nullable", change.nullable)}
-      {renderFieldChange("default", change.defaultValue)}
-      {renderFieldChange("comment", change.comment)}
-    </div>
+    <table className="table-structure-save-dialog__table table-structure-save-dialog__table--fields">
+      <thead>
+        <tr>
+          <th>{title}</th>
+          <th>{t("app.tableStructure.changeBefore")}</th>
+          <th>{t("app.tableStructure.changeAfter")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.label}>
+            <td>{row.label}</td>
+            <td>{row.before}</td>
+            <td className="table-structure-save-dialog__strong">{row.after}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -103,9 +183,13 @@ function TableStructureSaveDialog() {
   }
 
   const { changes } = request;
-  const added = changes.columns.filter((c) => c.op === "add");
-  const dropped = changes.columns.filter((c) => c.op === "drop");
-  const modified = changes.columns.filter((c) => c.op === "alter");
+  const added = changes.columns.filter((c) => c.op === "add").flatMap(summarize);
+  const dropped = changes.columns.filter((c) => c.op === "drop").flatMap(summarize);
+  const modified = changes.columns.flatMap((c) => (c.op === "alter" ? [c] : []));
+  const tableRows = [
+    ...textRow(t("app.tableStructure.tableName"), changes.tableRename),
+    ...textRow(t("app.tableStructure.tableComment"), changes.tableComment),
+  ];
 
   return (
     <div
@@ -114,7 +198,7 @@ function TableStructureSaveDialog() {
       {...backdropDismiss}
     >
       <div
-        className="explorer-mutation-dialog plsql-snapshot-dialog--diff plsql-save-dialog"
+        className="explorer-mutation-dialog table-structure-save-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="table-structure-save-dialog-title"
@@ -132,7 +216,7 @@ function TableStructureSaveDialog() {
           </button>
         </header>
 
-        <div className="explorer-mutation-dialog__body plsql-snapshot-dialog__body">
+        <div className="explorer-mutation-dialog__body table-structure-save-dialog__body">
           <p className="explorer-mutation-dialog__summary">
             {t("app.tableStructure.saveDialogSummary").replace("{label}", request.objectLabel)}
           </p>
@@ -169,44 +253,42 @@ function TableStructureSaveDialog() {
               {changes.isEmpty ? (
                 <p className="explorer-mutation-dialog__hint">{t("app.tableStructure.noChanges")}</p>
               ) : null}
-              {changes.tableRename || changes.tableComment ? (
+              {tableRows.length > 0 ? (
                 <div className="table-structure-save-dialog__group">
                   <h3 className="table-structure-save-dialog__group-title">
                     {t("app.tableStructure.tableSection")}
                   </h3>
-                  <div className="table-structure-save-dialog__entry">
-                    {renderFieldChange("name", changes.tableRename)}
-                    {renderFieldChange("comment", changes.tableComment)}
-                  </div>
+                  <FieldChangeTable title={request.objectLabel} rows={tableRows} t={t} />
                 </div>
               ) : null}
               {added.length > 0 ? (
                 <div className="table-structure-save-dialog__group">
                   <h3 className="table-structure-save-dialog__group-title">
-                    {t("app.tableStructure.addedSection")}
+                    {t("app.tableStructure.addedSection")} ({added.length})
                   </h3>
-                  {added.map((change) => (
-                    <ChangeEntry key={change.rowId} change={change} />
-                  ))}
+                  <ColumnSummaryTable columns={added} t={t} />
                 </div>
               ) : null}
               {dropped.length > 0 ? (
                 <div className="table-structure-save-dialog__group">
                   <h3 className="table-structure-save-dialog__group-title">
-                    {t("app.tableStructure.droppedSection")}
+                    {t("app.tableStructure.droppedSection")} ({dropped.length})
                   </h3>
-                  {dropped.map((change) => (
-                    <ChangeEntry key={change.rowId} change={change} />
-                  ))}
+                  <ColumnSummaryTable columns={dropped} t={t} />
                 </div>
               ) : null}
               {modified.length > 0 ? (
                 <div className="table-structure-save-dialog__group">
                   <h3 className="table-structure-save-dialog__group-title">
-                    {t("app.tableStructure.modifiedSection")}
+                    {t("app.tableStructure.modifiedSection")} ({modified.length})
                   </h3>
                   {modified.map((change) => (
-                    <ChangeEntry key={change.rowId} change={change} />
+                    <FieldChangeTable
+                      key={change.rowId}
+                      title={change.original.name}
+                      rows={alterRows(change, t)}
+                      t={t}
+                    />
                   ))}
                 </div>
               ) : null}

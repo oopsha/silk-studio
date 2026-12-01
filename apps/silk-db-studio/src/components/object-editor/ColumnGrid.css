@@ -11,3 +11,30 @@
 :root[data-color-theme="light"] .column-grid .ag-cell.column-grid__cell--selected { background: rgba(0, 105, 204, .15) !important; }
 .column-grid .ag-row:has(.column-type-combobox:focus-within),
 .column-grid .ag-cell:has(.column-type-combobox:focus-within) { overflow: visible; z-index: 20; }
+
+/* Unsaved rows, matching QueryResultGrid.css. The extra `.ag-row` outranks the blue selected-cell
+   background above in both themes. */
+.column-grid .ag-row .ag-cell.column-grid__cell--new,
+:root[data-color-theme="light"] .column-grid .ag-row .ag-cell.column-grid__cell--new { background: color-mix(in srgb, #89d185 32%, transparent) !important; }
+.column-grid .ag-row:hover .ag-cell.column-grid__cell--new,
+.column-grid .ag-row.ag-row-selected .ag-cell.column-grid__cell--new,
+:root[data-color-theme="light"] .column-grid .ag-row:hover .ag-cell.column-grid__cell--new,
+:root[data-color-theme="light"] .column-grid .ag-row.ag-row-selected .ag-cell.column-grid__cell--new { background: color-mix(in srgb, #89d185 38%, transparent) !important; }
+.column-grid .ag-row .ag-cell.column-grid__cell--dirty,
+:root[data-color-theme="light"] .column-grid .ag-row .ag-cell.column-grid__cell--dirty { background: color-mix(in srgb, #cca700 22%, transparent) !important; }
+.column-grid .ag-row:hover .ag-cell.column-grid__cell--dirty,
+.column-grid .ag-row.ag-row-selected .ag-cell.column-grid__cell--dirty,
+:root[data-color-theme="light"] .column-grid .ag-row:hover .ag-cell.column-grid__cell--dirty,
+:root[data-color-theme="light"] .column-grid .ag-row.ag-row-selected .ag-cell.column-grid__cell--dirty { background: color-mix(in srgb, #cca700 28%, transparent) !important; }
+.column-grid .ag-row .ag-cell.column-grid__cell--deleted,
+:root[data-color-theme="light"] .column-grid .ag-row .ag-cell.column-grid__cell--deleted { background: color-mix(in srgb, #f14c4c 26%, transparent) !important; }
+.column-grid .ag-row:hover .ag-cell.column-grid__cell--deleted,
+.column-grid .ag-row.ag-row-selected .ag-cell.column-grid__cell--deleted,
+:root[data-color-theme="light"] .column-grid .ag-row:hover .ag-cell.column-grid__cell--deleted,
+:root[data-color-theme="light"] .column-grid .ag-row.ag-row-selected .ag-cell.column-grid__cell--deleted { background: color-mix(in srgb, #f14c4c 30%, transparent) !important; }
+.column-grid .ag-cell.column-grid__cell--new.ag-column-first { box-shadow: inset 3px 0 0 #89d185; }
+.column-grid .ag-cell.column-grid__cell--dirty.ag-column-first { box-shadow: inset 3px 0 0 #cca700; }
+.column-grid .ag-cell.column-grid__cell--deleted { text-decoration: line-through; text-decoration-color: #f48771; opacity: .75; }
+:root[data-color-theme="light"] .column-grid .ag-cell.column-grid__cell--deleted { text-decoration-color: #b3261e; }
+.column-grid__status { display: inline-flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+.column-grid__status .query-result-grid__badge { margin-left: 8px; }

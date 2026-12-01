@@ -304,18 +304,23 @@ export function useTableStructureEditorState(
     });
   }, []);
 
-  const discardOrRefresh = useCallback(async () => {
+  const reloadAfterConfirm = useCallback(async (title: string, message: string, confirmLabel: string) => {
     if (isDirty) {
-      const confirmed = await ConfirmDialogService.confirm({
-        title: t("app.tableStructure.discard"),
-        message: t("app.tableStructure.discard") + "?",
-        confirmLabel: t("app.tableStructure.discard"),
-        danger: true,
-      });
+      const confirmed = await ConfirmDialogService.confirm({ title, message, confirmLabel, danger: true });
       if (!confirmed) return;
     }
     void load(true);
-  }, [isDirty, load, t]);
+  }, [isDirty, load]);
+
+  const discard = useCallback(() => {
+    const label = t("app.tableStructure.discard");
+    void reloadAfterConfirm(label, t("app.tableStructure.discardConfirm"), label);
+  }, [reloadAfterConfirm, t]);
+
+  const refresh = useCallback(() => {
+    const label = t("app.tableStructure.refresh");
+    void reloadAfterConfirm(label, t("app.tableStructure.refreshConfirm"), label);
+  }, [reloadAfterConfirm, t]);
 
   const save = useCallback(async (): Promise<void> => {
     try {
@@ -358,8 +363,8 @@ export function useTableStructureEditorState(
     addColumn,
     duplicateColumn,
     toggleDrop,
-    discard: discardOrRefresh,
-    refresh: discardOrRefresh,
+    discard,
+    refresh,
     save,
   };
 }

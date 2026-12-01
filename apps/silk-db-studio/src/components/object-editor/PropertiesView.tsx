@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { MetadataObjectKind } from "@silk-studio/db-protocol";
 import type { EditorGroupId } from "@silk-studio/editor/services/editor/editorGroupTypes.ts";
 import { useI18n } from "@silk-studio/workbench/platform/i18n/useI18n.ts";
@@ -8,6 +8,9 @@ import type { ObjectEditorRef } from "../../services/connection/objectEditorCons
 import { ConnectionService } from "../../services/connection/connectionService";
 import { supportsPlsqlSourceEdit } from "../../services/connection/plsqlEditorService";
 import { supportsTableStructureEdit } from "../../services/connection/explorerObjectMutationSql";
+import { TableStructureSaveDialogService } from "../../services/connection/tableStructureSaveDialogService";
+import { registerTableStructureCommands } from "../../services/editor/tableStructureCommandService";
+import { ColumnGridOwnerContext } from "../../services/query/columnGridCommandService";
 import DdlPreview from "../ddl/DdlPreview";
 import ViewDdlEditor from "./ViewDdlEditor";
 import ObjectEditorHeader from "./ObjectEditorHeader";
@@ -162,6 +165,28 @@ function PropertiesView({ groupId, objectRef, tabId, tabUri, bufferedContent }: 
     enabled: isTableStructureEditable,
   });
 
+  // Ctrl+S (silk.file.save) reaches the header's Save button through this registration.
+  const tableEditorRef = useRef(tableEditor);
+  tableEditorRef.current = tableEditor;
+  useEffect(
+    () =>
+      registerTableStructureCommands(tabId, {
+        save: async () => {
+          // A click on the Save button blurs an open cell editor and thereby commits it; a
+          // keyboard save has to do the same, then wait for the resulting state update.
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          await new Promise((resolve) => window.setTimeout(resolve, 50));
+          const editor = tableEditorRef.current;
+          if (!editor?.isDirty || editor.blockedReason) return;
+          if (TableStructureSaveDialogService.isOpen()) return;
+          await editor.save();
+        },
+      }),
+    [tabId],
+  );
+
+  const columnGridOwner = useMemo(() => ({ groupId, tabId }), [groupId, tabId]);
+
   const setActiveSectionId = (id: string) => {
     setActiveSectionIdState(id);
     activeSectionIdByTabId.set(tabId, id);
@@ -202,7 +227,9 @@ function PropertiesView({ groupId, objectRef, tabId, tabUri, bufferedContent }: 
           </nav>
         </aside>
         <div className="object-editor-properties__content">
-          {active.render({ groupId, objectRef, tabId, tabUri, bufferedContent, tableEditor })}
+          <ColumnGridOwnerContext.Provider value={columnGridOwner}>
+            {active.render({ groupId, objectRef, tabId, tabUri, bufferedContent, tableEditor })}
+          </ColumnGridOwnerContext.Provider>
         </div>
       </div>
     </div>

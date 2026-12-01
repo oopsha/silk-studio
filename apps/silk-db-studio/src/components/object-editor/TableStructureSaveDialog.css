@@ -1,3 +1,21 @@
+/* Compact, with one height for both tabs so switching between them doesn't jump. A short change
+   list or ALTER script doesn't need the diff dialogs' size; the corner handle enlarges it. */
+.explorer-mutation-dialog.table-structure-save-dialog {
+  box-sizing: border-box;
+  width: min(640px, 100%);
+  height: min(480px, 80vh);
+  min-width: min(480px, 100%);
+  min-height: min(320px, 80vh);
+  max-width: 95vw;
+  max-height: 95vh;
+  resize: both;
+  overflow: auto;
+}
+
+.table-structure-save-dialog__body {
+  flex: 1;
+}
+
 .table-structure-save-dialog__changes {
   overflow: auto;
   flex: 1;
@@ -17,28 +35,40 @@
   margin: 0 0 6px;
 }
 
-.table-structure-save-dialog__entry {
-  padding: 6px 8px;
-  border-radius: 4px;
-  background-color: rgba(255, 255, 255, 0.03);
-  margin-bottom: 4px;
-  font-size: 13px;
-}
-
-.table-structure-save-dialog__entry-name {
-  font-weight: 600;
-  margin-right: 6px;
-}
-
-.table-structure-save-dialog__field-change {
-  color: var(--color-description);
+.table-structure-save-dialog__table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 8px;
   font-size: 12px;
-  margin-left: 12px;
+  color: var(--color-foreground);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
-.table-structure-save-dialog__field-change strong {
-  color: var(--color-foreground);
-  font-weight: 500;
+.table-structure-save-dialog__table th,
+.table-structure-save-dialog__table td {
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.table-structure-save-dialog__table th {
+  font-weight: 600;
+  color: var(--color-description);
+}
+
+.table-structure-save-dialog__table--fields th {
+  width: 40%;
+}
+
+.table-structure-save-dialog__table--fields th:first-child {
+  width: 20%;
+}
+
+.table-structure-save-dialog__strong {
+  font-weight: 600;
 }
 
 .table-structure-save-dialog__blockers {

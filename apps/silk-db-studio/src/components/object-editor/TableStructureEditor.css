@@ -89,16 +89,6 @@
   background-color: var(--color-surface);
 }
 
-.table-structure-editor__row--pending-drop {
-  opacity: 0.5;
-  text-decoration: line-through;
-}
-
-.column-grid .ag-row.table-structure-editor__row--pending-drop .ag-cell {
-  opacity: 0.5;
-  text-decoration: line-through;
-}
-
 .table-structure-editor__cell-input {
   box-sizing: border-box;
   width: 100%;
@@ -135,23 +125,4 @@
   width: 1%;
   text-align: right;
   color: var(--color-description);
-}
-
-.table-structure-editor__row-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 20px;
-  padding: 0 6px;
-  font-size: 11px;
-  color: var(--color-description);
-  background: transparent;
-  border: 1px solid var(--color-border);
-  border-radius: 3px;
-  cursor: pointer;
-}
-
-.table-structure-editor__row-action:hover {
-  color: var(--color-foreground);
-  background-color: var(--color-toolbar-hover-background);
 }

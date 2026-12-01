@@ -4,6 +4,7 @@ import { CommandsRegistry } from "@silk-studio/workbench/platform/commands/comma
 import { KeybindingsRegistry } from "@silk-studio/workbench/platform/keybinding/keybindingRegistry.ts";
 import { ContextKeyService } from "@silk-studio/workbench/platform/context/contextKeyService.ts";
 import { QueryResultGridService } from "../../services/query/queryResultGridService";
+import { exportActiveColumnGrid } from "../../services/query/columnGridCommandService";
 
 function updateHasQueryResultGridContextKey(): void {
   ContextKeyService.set("hasQueryResultGrid", QueryResultGridService.isAttached());
@@ -45,6 +46,7 @@ CommandsRegistry.registerCommand("silk.queryResult.copyAll", async () => {
 });
 
 CommandsRegistry.registerCommand("silk.queryResult.exportCsv", async () => {
+  if (exportActiveColumnGrid("csv")) return;
   if (!QueryResultGridService.isAttached()) return;
   try {
     await QueryResultGridService.exportCsv();
@@ -54,6 +56,7 @@ CommandsRegistry.registerCommand("silk.queryResult.exportCsv", async () => {
 });
 
 CommandsRegistry.registerCommand("silk.queryResult.exportXlsx", async () => {
+  if (exportActiveColumnGrid("xlsx")) return;
   if (!QueryResultGridService.isAttached()) return;
   try {
     await QueryResultGridService.exportXlsx();
