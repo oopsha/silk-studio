@@ -318,6 +318,11 @@ class QueryExecutionServiceImpl {
     throw new Error("Unexpected response while executing UPDATE.");
   }
 
+  /** Connection the owner's current run is using, if one is running. */
+  getRunConnectionId(ownerId: string): string | null {
+    return this.runtimes.get(ownerId)?.activeRunConnectionId ?? null;
+  }
+
   /** Re-run the tab's SELECT and replace its grid data in place. */
   async refreshTabResult(tabId: string): Promise<void> {
     const ownerId = this.findOwnerForResultTab(tabId);

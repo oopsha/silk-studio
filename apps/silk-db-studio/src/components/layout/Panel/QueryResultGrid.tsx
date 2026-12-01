@@ -19,6 +19,7 @@ import {
   type NavigateToNextCellParams,
   type ValueFormatterParams,
   type ValueParserParams,
+  type IRowNode,
 } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
@@ -37,6 +38,8 @@ import {
 } from "../../../services/query/queryResult";
 import { QueryResultGridService, QueryResultGridController } from "../../../services/query/queryResultGridService";
 import ContextMenu, { type ContextMenuItem } from "../../common/ContextMenu";
+import { exportMenuItems } from "../../common/exportMenuItems";
+import { selectDraggedRows } from "../../../services/query/dragRowSelection";
 import { invoke } from "@tauri-apps/api/core";
 import { copyQueryResultAll, countQueryResultRows, streamQueryResultCsv } from "../../../services/query/queryResultExport";
 import type { StreamExport } from "../../../services/query/queryResultGridService";
@@ -248,6 +251,9 @@ function QueryResultGrid({
   // user's current sort/filter order.
   const rowSelectionAnchorRef = useRef<number | null>(null);
   const cellSelectionRef = useRef<GridCellSelection | null>(null);
+  /** Row the drag last reached, and the rows a Ctrl/Cmd drag adds to. */
+  const dragRowRef = useRef<number | null>(null);
+  const dragKeptRowsRef = useRef<IRowNode<QueryResultRow>[]>([]);
   const draggingCellSelectionRef = useRef(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [exportProgressRows, setExportProgressRows] = useState<number | null>(null);
@@ -1360,6 +1366,8 @@ function QueryResultGrid({
     if (columnIndex < 0) return;
 
     draggingCellSelectionRef.current = true;
+    dragRowRef.current = event.rowIndex;
+    dragKeptRowsRef.current = mouseEvent.ctrlKey || mouseEvent.metaKey ? event.api.getSelectedNodes() : [];
     if (mouseEvent.shiftKey && rowSelectionAnchorRef.current != null) {
       // Keep the copied cell range in sync with the row range selected above.
       // The range's column anchor comes from the prior cell selection, while its row
@@ -1395,6 +1403,10 @@ function QueryResultGrid({
     const columnIndex = result.columns.indexOf(field);
     if (columnIndex < 0) return;
 
+    if (event.rowIndex !== dragRowRef.current) {
+      dragRowRef.current = event.rowIndex;
+      selectDraggedRows(event.api, selection.anchorRowIndex, event.rowIndex, dragKeptRowsRef.current);
+    }
     applyCellSelection(
       selection.anchorRowIndex,
       selection.anchorColumnIndex,
@@ -2573,10 +2585,7 @@ function QueryResultGrid({
       {exportMenu ? (
         <ContextMenu
           anchor={exportMenu}
-          items={[
-            { id: "exportCsv", label: t("app.query.exportCsv"), enabled: true },
-            { id: "exportXlsx", label: t("app.query.exportXlsx"), enabled: !!connectionId },
-          ]}
+          items={exportMenuItems(t, !!connectionId)}
           onClose={() => setExportMenu(null)}
           onSelect={(item) => {
             setExportMenu(null);

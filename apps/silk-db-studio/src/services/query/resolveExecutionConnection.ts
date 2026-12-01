@@ -1,4 +1,5 @@
 import { tKey } from "@silk-studio/workbench/platform/i18n/activeLocale.ts";
+import { ConnectionActivityService } from "../connection/connectionActivityService";
 import { ConnectionService } from "../connection/connectionService";
 import { EditorConnectionBindingService } from "../connection/editorConnectionBindingService";
 
@@ -35,6 +36,7 @@ export async function ensureExecutionConnection(
       throw new Error(tKey("app.query.noConnectionTarget"));
     }
 
+    ConnectionActivityService.report(connectionId, "connecting");
     try {
       await ConnectionService.connect(connectionId, { silent: true });
     } catch {
@@ -49,6 +51,7 @@ export async function ensureExecutionConnection(
         ),
       );
     }
+    ConnectionActivityService.report(connectionId, "connected");
   }
 
   if (options?.skipCatalogApply) {

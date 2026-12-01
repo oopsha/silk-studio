@@ -1,5 +1,5 @@
 import "./Panel.css";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
 import { CommandService } from "@silk-studio/workbench/platform/commands/commandService.ts";
 import { useI18n } from "@silk-studio/workbench/platform/i18n/useI18n.ts";
@@ -13,28 +13,8 @@ import { truncateSqlLabel } from "../../../services/query/queryResultTab";
 import { useQueryExecutionState } from "../../../services/query/useQueryExecutionState";
 import QueryResultGrid from "./QueryResultGrid";
 import QueryResultLog from "./QueryResultLog";
-
-/** Run start per editor group, kept outside the component so a remount mid-run keeps the clock. */
-const runStartedAtByGroup = new Map<EditorGroupId, number>();
-
-/** Live elapsed time (m:ss) while a query runs in `groupId`; null when idle. */
-function useRunElapsed(groupId: EditorGroupId, running: boolean): string | null {
-  const [now, setNow] = useState(() => Date.now());
-  if (running && !runStartedAtByGroup.has(groupId)) runStartedAtByGroup.set(groupId, Date.now());
-  useEffect(() => {
-    if (!running) {
-      runStartedAtByGroup.delete(groupId);
-      return;
-    }
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [groupId, running]);
-  const startedAt = runStartedAtByGroup.get(groupId);
-  if (!running || startedAt === undefined) return null;
-  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
+import { useRunProgress } from "../../../services/query/useRunProgress";
+import { QueryResultQueryService } from "../../../services/query/queryResultQueryService";
 
 function Panel({
   groupId,
@@ -49,13 +29,33 @@ function Panel({
   const panelVisual = useGroupPanelState(groupId, editorTabId);
   const logPreRef = useRef<HTMLPreElement | null>(null);
   const isRunning = queryState.status === "running";
-  const runElapsed = useRunElapsed(groupId, isRunning);
-  const withElapsed = (text: string | undefined) =>
-    runElapsed && text?.trim() ? `${text.trimEnd()} (${runElapsed})` : text;
+  const ownerId = editorTabId ?? groupId;
+  const { elapsed, connectionNote } = useRunProgress(
+    ownerId,
+    isRunning,
+    QueryExecutionService.getRunConnectionId(editorTabId ?? ""),
+  );
+  const withElapsed = (text: string | undefined) => {
+    if (!elapsed || !text?.trim()) return text;
+    const running = `${text.trimEnd()} (${elapsed})`;
+    return connectionNote ? `${running} · ${connectionNote}` : running;
+  };
   const showErrorOrCancel =
     queryState.status === "error" || queryState.status === "cancelled";
   const activeTab =
     queryState.tabs.find((tab) => tab.id === queryState.activeTabId) ?? null;
+
+  // A server sort/filter or page move re-fetches in place without changing the session status.
+  const isReloading = useSyncExternalStore(
+    (listener) => QueryResultQueryService.onDidChange(listener),
+    () => (activeTab ? QueryResultQueryService.isReloading(activeTab.id) : false),
+    () => false,
+  );
+  const reload = useRunProgress(`reload:${activeTab?.id ?? ""}`, isReloading, activeTab?.connectionId);
+  const reloadingLabel = [
+    `${toStatusLabel("running", "", t)}${reload.elapsed ? ` (${reload.elapsed})` : ""}`,
+    reload.connectionNote,
+  ].filter(Boolean).join(" · ");
 
   const gridResult =
     !showErrorOrCancel &&
@@ -146,8 +146,8 @@ function Panel({
       <header className="panel__header">
         <span className="panel__title">{t("workbench.panel.queryResult")}</span>
         <div className="panel__actions">
-          <span className={`panel__status panel__status--${queryState.status}`}>
-            {toStatusLabel(queryState.status, queryState.output, t)}
+          <span className={`panel__status panel__status--${isReloading ? "running" : queryState.status}`}>
+            {isReloading ? reloadingLabel : toStatusLabel(queryState.status, queryState.output, t)}
           </span>
           {isRunning ? (
             <button

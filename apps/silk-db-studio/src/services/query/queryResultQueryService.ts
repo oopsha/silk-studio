@@ -48,6 +48,8 @@ export class QueryResultQueryServiceImpl {
     const entry = this.entries.get(tabId);
     return !!entry && (entry.reloading || this.paused.has(entry.connectionId));
   }
+  /** The result is being fetched again (refresh, server sort/filter). */
+  isReloading(tabId: string): boolean { return this.entries.get(tabId)?.reloading ?? false; }
   /** Scroll mode: the next block is being fetched. */
   isAppending(tabId: string): boolean { return this.entries.get(tabId)?.appending ?? false; }
   onDidChange(listener: () => void): () => void {

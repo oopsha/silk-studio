@@ -14,6 +14,9 @@ import {
 import { formatErrorMessage } from "../../services/formatErrorMessage";
 import { parseDdlEditorUri } from "../../services/connection/ddlEditorConstants";
 import { getPackageDdlCommands } from "../../services/editor/packageDdlCommandService";
+import { getTableStructureCommands } from "../../services/editor/tableStructureCommandService";
+import { isObjectEditorTab } from "../../services/connection/objectEditorConstants";
+import { getObjectEditorSection } from "../../services/connection/objectEditorSectionService";
 
 function isPackageDdlEditor(uri: string | undefined): boolean {
   return parseDdlEditorUri(uri)?.kind === "package";
@@ -67,6 +70,14 @@ async function saveActiveEditor(): Promise<void> {
     return;
   }
 
+  // Object editor tabs are not files: their `silk://` URI must never reach the file writer.
+  if (isObjectEditorTab(active.uri)) {
+    if (getObjectEditorSection(active.id) !== "data") {
+      await getTableStructureCommands(active.id)?.save();
+    }
+    return;
+  }
+
   await saveFilesystemEditor(false);
 }
 
@@ -94,6 +105,12 @@ async function saveAllEditors(): Promise<void> {
           formatErrorMessage(error, "Failed to prepare PL/SQL save."),
         );
       }
+      continue;
+    }
+
+    if (isObjectEditorTab(tab.uri)) {
+      EditorService.setActiveTab(tab.id);
+      await getTableStructureCommands(tab.id)?.save();
       continue;
     }
 
@@ -140,6 +157,7 @@ CommandsRegistry.registerCommand("silk.file.saveAs", async () => {
     );
     return;
   }
+  if (isObjectEditorTab(active?.uri)) return;
   await saveFilesystemEditor(true);
 });
 

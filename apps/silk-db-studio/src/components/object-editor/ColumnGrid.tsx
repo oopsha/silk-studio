@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AllCommunityModule, ModuleRegistry, themeQuartz, type ColDef, type GridApi, type GridOptions, type CellMouseDownEvent, type CellMouseOverEvent, type CellDoubleClickedEvent, type NavigateToNextCellParams } from "ag-grid-community";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { AllCommunityModule, ModuleRegistry, themeQuartz, type ColDef, type GridApi, type IRowNode, type CellContextMenuEvent, type CellMouseDownEvent, type CellMouseOverEvent, type CellDoubleClickedEvent, type NavigateToNextCellParams } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { writeFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { isTauri } from "@tauri-apps/api/core";
 import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
 import { useConfiguration } from "@silk-studio/workbench/platform/configuration/useConfiguration.ts";
@@ -10,6 +10,13 @@ import { useI18n } from "@silk-studio/workbench/platform/i18n/useI18n.ts";
 import { AppNotificationService } from "@silk-studio/workbench/services/notifications/appNotificationService.ts";
 import { resolveEffectiveColorTheme } from "@silk-studio/ui/platform/colorTheme.ts";
 import { toCsv, toTsv } from "../../services/query/queryResultFormat";
+import { ColumnGridOwnerContext, registerColumnGridTarget } from "../../services/query/columnGridCommandService";
+import type { ExportFormat } from "../../services/query/queryResultGridService";
+import ContextMenu, { type ContextMenuItem } from "../common/ContextMenu";
+import { exportMenuItems } from "../common/exportMenuItems";
+import { selectDraggedRows } from "../../services/query/dragRowSelection";
+// Status badges are the query result grid's.
+import "../layout/Panel/QueryResultGrid.css";
 import "./ColumnGrid.css";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -19,6 +26,8 @@ export type ColumnGridColumn<Row extends ColumnGridRow> = {
   field: string;
   title: string;
   width?: number;
+  /** Written to Excel as a number rather than as text. */
+  numeric?: boolean;
   value: (row: Row) => string;
   render?: ColDef<Row>["cellRenderer"];
   edit?: {
@@ -30,25 +39,41 @@ export type ColumnGridColumn<Row extends ColumnGridRow> = {
   };
 };
 
+/** An unsaved state of a row, drawn the same way as in the query result grid. */
+export type ColumnGridRowStatus = "new" | "dirty" | "deleted";
+
 type Selection = { anchorRow: number; focusRow: number; anchorColumn: number; focusColumn: number };
 
 type Props<Row extends ColumnGridRow> = {
   rows: Row[];
   columns: ColumnGridColumn<Row>[];
+  /** Identifies the saved column layout. */
   filename: string;
+  /** Base name offered for exported files; defaults to `filename`. */
+  exportName?: string;
   actions?: React.ReactNode;
+  /** Shown after the row count. */
+  badges?: React.ReactNode;
+  onSelectedRows?: (rows: Row[]) => void;
+  rowStatus?: (row: Row) => ColumnGridRowStatus | undefined;
   onFocusedRow?: (row: Row) => void;
-  rowClassRules?: GridOptions<Row>["rowClassRules"];
 };
 
-export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, filename, actions, onFocusedRow, rowClassRules }: Props<Row>) {
+export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, filename, exportName, actions, badges, onSelectedRows, rowStatus, onFocusedRow }: Props<Row>) {
   const { t } = useI18n();
   const configuration = useConfiguration();
+  const owner = useContext(ColumnGridOwnerContext);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [exportMenu, setExportMenu] = useState<{ top: number; left: number } | null>(null);
+  const [cellMenu, setCellMenu] = useState<{ top: number; left: number } | null>(null);
   const apiRef = useRef<GridApi<Row> | null>(null);
   const columnsRef = useRef(columns);
   columnsRef.current = columns;
   const selectionRef = useRef<Selection | null>(null);
   const draggingRef = useRef(false);
+  /** Row the drag last reached, and the rows a Ctrl/Cmd drag adds to. */
+  const dragRowRef = useRef<number | null>(null);
+  const dragKeptRowsRef = useRef<IRowNode<Row>[]>([]);
   const applyingLayoutRef = useRef(false);
   const [filterActive, setFilterActive] = useState(false);
   const [sortActive, setSortActive] = useState(false);
@@ -121,29 +146,71 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
       if (data.cells.length) await navigator.clipboard.writeText(toTsv(data.headers, data.cells, "", { includeHeader: false }));
     }
   };
-  const exportCsv = async () => {
-    const data = matrix(visibleColumns(), displayRows());
-    const csv = toCsv(data.headers, data.cells);
-    const name = `${filename}.csv`;
-    if (isTauri()) {
-      const path = await save({ title: "Export CSV", defaultPath: name, filters: [{ name: "CSV", extensions: ["csv"] }] });
-      if (!path) return;
-      await writeTextFile(path, csv);
-    } else {
-      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = name;
-      link.click();
-      URL.revokeObjectURL(url);
-    }
-  };
   const runAction = (action: Promise<void>, failureMessage: string) => {
     void action.catch((error) => {
       console.warn("[column-grid] action failed", error);
       AppNotificationService.show(failureMessage, "error");
     });
   };
+  const exportFile = async (format: ExportFormat) => {
+    const selectedFields = visibleColumns();
+    const data = matrix(selectedFields, displayRows());
+    const now = new Date();
+    const pad = (part: number) => String(part).padStart(2, "0");
+    const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const name = `${exportName ?? filename}-${timestamp}.${format}`;
+    let content: string | Uint8Array<ArrayBuffer>;
+    if (format === "csv") {
+      content = toCsv(data.headers, data.cells);
+    } else {
+      const XLSX = await import("xlsx");
+      const numeric = selectedFields.map((field) => columns.find((column) => column.field === field)?.numeric);
+      const sheet = XLSX.utils.aoa_to_sheet([
+        data.headers,
+        ...data.cells.map((row) => row.map((cell, index) => (numeric[index] && cell !== "" ? Number(cell) : cell))),
+      ]);
+      const book = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(book, sheet, "Columns");
+      content = new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
+    }
+    if (isTauri()) {
+      const path = await save({
+        title: format === "xlsx" ? "Export Excel" : "Export CSV",
+        defaultPath: name,
+        filters: [{ name: format === "xlsx" ? "Excel" : "CSV", extensions: [format] }],
+      });
+      if (!path) {
+        AppNotificationService.show(t("app.query.exportCancelled"), "info");
+        return;
+      }
+      if (typeof content === "string") await writeTextFile(path, content);
+      else await writeFile(path, content);
+    } else {
+      const url = URL.createObjectURL(new Blob([content], {
+        type: format === "csv" ? "text/csv;charset=utf-8" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      link.click();
+      URL.revokeObjectURL(url);
+    }
+    AppNotificationService.show(t(format === "xlsx" ? "app.query.xlsxExported" : "app.query.csvExported"), "success");
+  };
+  const runExport = (format: ExportFormat) => runAction(exportFile(format), t("app.query.exportFailed"));
+  // The registration outlives renders, so it calls through a ref to see the current rows.
+  const runExportRef = useRef(runExport);
+  runExportRef.current = runExport;
+  useEffect(() => {
+    if (!owner) return;
+    return registerColumnGridTarget({
+      ...owner,
+      element: () => rootRef.current,
+      exportFile: (format) => runExportRef.current(format),
+    });
+  }, [owner?.groupId, owner?.tabId]);
+  const statusKey = rowStatus ? rows.map((row) => rowStatus(row) ?? "").join(",") : "";
+  useEffect(() => { apiRef.current?.refreshCells({ force: true }); }, [statusKey]);
   const updateSelection = (anchorRow: number, anchorColumn: number, focusRow: number, focusColumn: number) => {
     selectionRef.current = { anchorRow, anchorColumn, focusRow, focusColumn };
     apiRef.current?.refreshCells({ force: true });
@@ -183,15 +250,63 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
     } else if (mouse.ctrlKey || mouse.metaKey) event.node.setSelected(!event.node.isSelected(), false);
     else event.node.setSelected(true, true);
     draggingRef.current = true;
+    dragRowRef.current = event.rowIndex;
+    dragKeptRowsRef.current = mouse.ctrlKey || mouse.metaKey ? event.api.getSelectedNodes() : [];
   };
   const onMouseOver = (event: CellMouseOverEvent<Row>) => {
     if (!draggingRef.current || event.rowIndex == null || !selectionRef.current) return;
     const index = visibleColumns().indexOf(event.column.getColId());
-    if (index >= 0) updateSelection(selectionRef.current.anchorRow, selectionRef.current.anchorColumn, event.rowIndex, index);
+    if (index < 0) return;
+    if (event.rowIndex !== dragRowRef.current) {
+      dragRowRef.current = event.rowIndex;
+      selectDraggedRows(event.api, selectionRef.current.anchorRow, event.rowIndex, dragKeptRowsRef.current);
+    }
+    updateSelection(selectionRef.current.anchorRow, selectionRef.current.anchorColumn, event.rowIndex, index);
+  };
+  const rowStatusRef = useRef(rowStatus);
+  rowStatusRef.current = rowStatus;
+  const statusClassRules = Object.fromEntries((["new", "dirty", "deleted"] as const).map((status) => [
+    `column-grid__cell--${status}`,
+    (params: { data?: Row }) => !!params.data && rowStatusRef.current?.(params.data) === status,
+  ]));
+  const clearFiltersAndSort = () => {
+    apiRef.current?.setFilterModel(null);
+    apiRef.current?.applyColumnState({ defaultState: { sort: null } });
+    updateFlags();
+  };
+  const onCellContextMenu = (event: CellContextMenuEvent<Row>) => {
+    const mouse = event.event;
+    if (!(mouse instanceof MouseEvent) || event.rowIndex == null) return;
+    if (event.data) onFocusedRow?.(event.data);
+    // A right click outside the selection moves it there; inside it, the selection is kept.
+    const index = visibleColumns().indexOf(event.column.getColId());
+    const range = selectionRef.current;
+    const inRange = !!range && index >= 0 &&
+      event.rowIndex >= Math.min(range.anchorRow, range.focusRow) && event.rowIndex <= Math.max(range.anchorRow, range.focusRow) &&
+      index >= Math.min(range.anchorColumn, range.focusColumn) && index <= Math.max(range.anchorColumn, range.focusColumn);
+    if (!inRange && index >= 0) updateSelection(event.rowIndex, index, event.rowIndex, index);
+    if (!event.node.isSelected()) event.node.setSelected(true, true);
+    setCellMenu({ top: mouse.clientY, left: mouse.clientX });
+  };
+  const copyFailed = t("app.query.copyFailed");
+  const cellMenuItems: ContextMenuItem[] = [
+    { id: "copySelection", label: t("app.query.copySelection"), enabled: true },
+    { id: "copyRows", label: t("app.query.copySelectedRows"), enabled: true },
+    { id: "copyAll", label: t("app.query.copyAllFiltered"), enabled: true },
+    ...exportMenuItems(t, true).map((item, index) => ({ ...item, separator: index === 0 })),
+    { id: "clearFilters", label: t("app.query.clearFilters"), enabled: filterActive || sortActive, separator: true },
+  ];
+  const onCellMenuSelect = (id: string) => {
+    if (id === "copySelection") runAction(copy("selection"), copyFailed);
+    else if (id === "copyRows") runAction(copy("rows"), copyFailed);
+    else if (id === "copyAll") runAction(copy("all"), copyFailed);
+    else if (id === "exportCsv") runExport("csv");
+    else if (id === "exportXlsx") runExport("xlsx");
+    else if (id === "clearFilters") clearFiltersAndSort();
   };
   const columnSignature = columns.map((column) => `${column.field}:${column.title}:${column.width ?? 150}`).join("|");
   const defs = useMemo<ColDef<Row>[]>(() => [
-    { colId: "__row_number", headerName: "#", valueGetter: (params) => (params.node?.rowIndex ?? 0) + 1, width: 56, minWidth: 40, pinned: "left", lockPosition: "left", suppressMovable: true, sortable: false, filter: false },
+    { colId: "__row_number", headerName: "#", valueGetter: (params) => (params.node?.rowIndex ?? 0) + 1, width: 56, minWidth: 40, pinned: "left", lockPosition: "left", suppressMovable: true, sortable: false, filter: false, cellClassRules: statusClassRules },
     ...columns.map((column) => ({
       colId: column.field, headerName: column.title, width: column.width ?? 150,
       sortable: column.field !== "action", filter: column.field === "action" ? false : "agTextColumnFilter",
@@ -221,6 +336,7 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
         return typeof renderer === "function" ? renderer(params) : null;
       } : undefined,
       cellClassRules: {
+        ...statusClassRules,
         "column-grid__cell--selected": (params: { node: { rowIndex: number | null }; column: { getColId(): string } }) => {
           const selection = selectionRef.current;
           const row = params.node.rowIndex;
@@ -254,19 +370,24 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
     setFilterActive(api?.isAnyFilterPresent() ?? false);
     setSortActive(api?.getColumnState().some((column) => column.sort != null) ?? false);
   };
-  return <div className="column-grid">
-    <div className="column-grid__toolbar"><span className="column-grid__status">{displayRows().length || rows.length} / {rows.length}</span><div className="column-grid__actions">
+  return <div className="column-grid" ref={rootRef}>
+    <div className="column-grid__toolbar"><span className="column-grid__status">{displayRows().length || rows.length} / {rows.length}{badges}
+      {filterActive ? <span className="query-result-grid__badge">{t("app.query.badgeFiltered")}</span> : null}
+      {sortActive ? <span className="query-result-grid__badge">{t("app.query.badgeSorted")}</span> : null}
+      {layoutDirty ? <span className="query-result-grid__badge">{t("app.query.badgeLayoutDirty")}</span>
+        : hasLayout ? <span className="query-result-grid__badge">{t("app.query.badgeLayout")}</span> : null}
+    </span><div className="column-grid__actions">
       {actions}
       <button title={t("app.query.copySelectionTitle")} aria-label={t("app.query.copySelection")} onClick={() => runAction(copy("selection"), t("app.query.copyFailed"))}><Codicon name="copy" /></button>
       <button title={t("app.query.copyRowsTitle")} aria-label={t("app.query.copySelectedRows")} onClick={() => runAction(copy("rows"), t("app.query.copyFailed"))}><Codicon name="list-selection" /></button>
       <button title={t("app.query.copyFilteredTitle")} aria-label={t("app.query.copyAllFiltered")} onClick={() => runAction(copy("all"), t("app.query.copyFailed"))}><Codicon name="clippy" /></button>
-      <button title={t("app.query.exportCsvTitle")} aria-label={t("app.query.exportCsv")} onClick={() => runAction(exportCsv(), t("app.query.exportFailed"))}><Codicon name="export" /></button>
-      <button title={t("app.query.clearFiltersTitle")} aria-label={t("app.query.clearFiltersTitle")} disabled={!filterActive && !sortActive} onClick={() => { apiRef.current?.setFilterModel(null); apiRef.current?.applyColumnState({ defaultState: { sort: null } }); updateFlags(); }}><Codicon name="clear-all" /></button>
+      <button title={t("app.query.exportMenuTitle")} aria-label={t("app.query.exportMenuTitle")} aria-haspopup="menu" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setExportMenu({ top: rect.bottom + 2, left: rect.left }); }}><Codicon name="export" /></button>
+      <button title={t("app.query.clearFiltersTitle")} aria-label={t("app.query.clearFiltersTitle")} disabled={!filterActive && !sortActive} onClick={clearFiltersAndSort}><Codicon name="clear-all" /></button>
       <button title={t("app.query.saveLayoutTitle")} aria-label={t("app.query.saveLayout")} disabled={!layoutDirty} onClick={saveLayout}><Codicon name="bookmark" /></button>
       <button title={t("app.query.resetLayoutTitle")} aria-label={t("app.query.resetLayout")} disabled={!hasLayout && !layoutDirty} onClick={resetLayout}><Codicon name="layout" /></button>
     </div></div>
     <div className="column-grid__body" onKeyDownCapture={(event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" && !(event.target instanceof HTMLInputElement)) { event.preventDefault(); runAction(copy("selection"), t("app.query.copyFailed")); } }}>
-      <AgGridReact<Row> theme={theme} rowData={rows} columnDefs={defs} getRowId={(params) => params.data.rowId} rowClassRules={rowClassRules}
+      <AgGridReact<Row> theme={theme} rowData={rows} columnDefs={defs} getRowId={(params) => params.data.rowId}
         defaultColDef={{ sortable: true, filter: "agTextColumnFilter", floatingFilter: true, filterParams: { buttons: ["reset"], debounceMs: 0 }, resizable: true, suppressHeaderMenuButton: true }}
         rowSelection={{ mode: "multiRow", checkboxes: false, headerCheckbox: false, enableClickSelection: false }}
         suppressFieldDotNotation animateRows={false} rowHeight={rowHeight} suppressColumnVirtualisation suppressClickEdit stopEditingWhenCellsLoseFocus
@@ -278,10 +399,17 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
         }}
         navigateToNextCell={(params: NavigateToNextCellParams<Row>) => { const next = params.nextCellPosition; if (next) { const index = visibleColumns().indexOf(next.column.getColId()); if (index >= 0) updateSelection(next.rowIndex, index, next.rowIndex, index); } return next; }}
         onFilterChanged={updateFlags} onSortChanged={updateFlags}
+        preventDefaultOnContextMenu onCellContextMenu={onCellContextMenu}
+        onSelectionChanged={(event) => onSelectedRows?.(event.api.getSelectedRows())}
         onColumnResized={(event) => { if (event.finished && !applyingLayoutRef.current) setLayoutDirty(true); }}
         onColumnMoved={(event) => { if (event.finished && !applyingLayoutRef.current) setLayoutDirty(true); }}
         onColumnVisible={() => { if (!applyingLayoutRef.current) setLayoutDirty(true); }}
         onColumnPinned={() => { if (!applyingLayoutRef.current) setLayoutDirty(true); }} />
     </div>
+    {cellMenu ? <ContextMenu anchor={cellMenu} items={cellMenuItems} onClose={() => setCellMenu(null)}
+      onSelect={(item) => { setCellMenu(null); onCellMenuSelect(item.id); }} /> : null}
+    {exportMenu ? <ContextMenu anchor={exportMenu} items={exportMenuItems(t, true)}
+      onClose={() => setExportMenu(null)}
+      onSelect={(item) => { setExportMenu(null); runExport(item.id === "exportXlsx" ? "xlsx" : "csv"); }} /> : null}
   </div>;
 }
