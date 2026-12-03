@@ -658,6 +658,10 @@ export const koMessages = {
       rollbackConfirm:
         "{name}의 커밋되지 않은 변경사항을 모두 롤백할까요? 되돌릴 수 없습니다.",
       committed: "커밋했습니다.",
+      scriptCommitTitle: "커밋 확인",
+      scriptCommitMessage: "SQL의 COMMIT은 아직 반영되지 않았습니다. {name}에서 지금 커밋할까요? 이전에 대기 중인 변경도 함께 커밋됩니다.",
+      keepPending: "대기 유지",
+      stillOpen: "트랜잭션이 아직 열려 있습니다({n}단계). 커밋을 다시 누르세요.",
       nothingToCommit: "커밋할 내용이 없습니다.",
       commitFailed: "커밋 실패 — {message}",
       rolledBack: "롤백했습니다.",

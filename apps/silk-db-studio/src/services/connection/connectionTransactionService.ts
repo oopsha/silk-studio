@@ -1,10 +1,13 @@
+import { ConfigurationService } from "@silk-studio/workbench/platform/configuration/configurationService.ts";
 import { tKey } from "@silk-studio/workbench/platform/i18n/activeLocale.ts";
 import { AppNotificationService } from "@silk-studio/workbench/services/notifications/appNotificationService.ts";
 import { formatErrorMessage } from "../formatErrorMessage";
 import { ConfirmDialogService } from "../ui/confirmDialogService";
 import { bridgeCommit, bridgeRollback } from "./connectionBridge";
 import { ConnectionService } from "./connectionService";
+import { invokeJdbcCommand } from "./jdbcInvoke";
 import { QueryResultQueryService } from "../query/queryResultQueryService";
+import { containsCommit, endsWithCommit } from "../query/sqlGuard";
 import {
   discardPendingDdlSaves,
   resolvePendingDdlSaves,
@@ -76,10 +79,88 @@ function connectionDisplayName(connectionId: string): string {
   return ConnectionService.getProfile(connectionId)?.name ?? connectionId;
 }
 
+/**
+ * SQL Server's open transaction depth, or null when it does not apply or cannot be read. With
+ * auto-commit off the driver uses implicit transactions, so a script's own
+ * `BEGIN TRAN ... COMMIT` only closes the inner level and nothing is committed yet.
+ */
+async function openTransactionCount(connectionId: string): Promise<number | null> {
+  if (ConnectionService.getProfile(connectionId)?.driverId !== "sqlserver") return null;
+  try {
+    const payload = await invokeJdbcCommand<{ rows?: unknown[][] }>(
+      "query_execute",
+      {
+        connectionId,
+        sql: "SELECT @@TRANCOUNT",
+        maxRows: 1,
+        queryTimeoutSec: ConfigurationService.getValue("database.queryTimeoutSec"),
+        autoCommit: false,
+        readOnly: ConfigurationService.getValue("database.readOnly"),
+        binds: null,
+      },
+      connectionId,
+    );
+    const count = Number(payload?.rows?.[0]?.[0]);
+    return Number.isInteger(count) ? count : null;
+  } catch (error) {
+    console.warn("[silk.transaction] could not read @@TRANCOUNT", connectionId, error);
+    return null;
+  }
+}
+
+/** The database holds nothing pending any more: drop the indicator without sending a commit. */
+function markCommitted(connectionId: string): void {
+  ConnectionTransactionService.clear(connectionId);
+  resolvePendingDdlSaves(connectionId, "commit");
+}
+
+/**
+ * Reconciles the pending indicator after a run whose SQL committed by itself. On SQL Server such
+ * a COMMIT may leave the transaction open, so the user is asked whether to commit now; on other
+ * databases a final COMMIT really commits.
+ */
+export async function handleScriptCommit(
+  connectionId: string,
+  succeededSql: string[],
+  hadError: boolean,
+): Promise<void> {
+  if (ConfigurationService.getValue("database.autoCommit")) return;
+  if (!ConnectionTransactionService.isDirty(connectionId) || succeededSql.length === 0) return;
+
+  if (ConnectionService.getProfile(connectionId)?.driverId !== "sqlserver") {
+    if (endsWithCommit(succeededSql[succeededSql.length - 1])) markCommitted(connectionId);
+    return;
+  }
+
+  if (hadError || !succeededSql.some(containsCommit)) return;
+  const count = await openTransactionCount(connectionId);
+  if (count === null) return;
+  if (count === 0) {
+    markCommitted(connectionId);
+    return;
+  }
+  const confirmed = await ConfirmDialogService.confirm({
+    title: tKey("app.transaction.scriptCommitTitle"),
+    message: tKey("app.transaction.scriptCommitMessage").replace("{name}", connectionDisplayName(connectionId)),
+    confirmLabel: tKey("app.transaction.commit"),
+    cancelLabel: tKey("app.transaction.keepPending"),
+  });
+  if (confirmed) await commitConnection(connectionId);
+}
+
 /** Commits the pending transaction for `connectionId` (status bar action). */
 export async function commitConnection(connectionId: string): Promise<void> {
   try {
     const result = await bridgeCommit(connectionId);
+    // One commit closes one level; keep the indicator while SQL Server still has one open.
+    const remaining = await openTransactionCount(connectionId);
+    if (remaining !== null && remaining > 0) {
+      AppNotificationService.show(
+        tKey("app.transaction.stillOpen").replace("{n}", String(remaining)),
+        "error",
+      );
+      return;
+    }
     ConnectionTransactionService.clear(connectionId);
     // "Nothing to commit" is treated as commit-success for pending saves too: if the driver
     // reports nothing pending, whatever we were tracking here is no longer blocked on anything.

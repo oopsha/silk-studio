@@ -14,7 +14,7 @@ import { formatErrorMessage, reportError } from "../formatErrorMessage";
 import { bridgeRollback } from "../connection/connectionBridge";
 import { invokeJdbcCommand } from "../connection/jdbcInvoke";
 import { ConnectionService } from "../connection/connectionService";
-import { ConnectionTransactionService } from "../connection/connectionTransactionService";
+import { ConnectionTransactionService, handleScriptCommit } from "../connection/connectionTransactionService";
 import { EditorConnectionBindingService } from "../connection/editorConnectionBindingService";
 import { driverAutoCommitsDdl, resolveActiveDriverId } from "../sql/sqlDialect";
 import { QueryHistoryService } from "./queryHistoryService";
@@ -318,6 +318,13 @@ class QueryExecutionServiceImpl {
     throw new Error("Unexpected response while executing UPDATE.");
   }
 
+  /** Runs after the results are published; the run itself does not wait for the user's answer. */
+  private reconcileScriptCommit(connectionId: string, succeededSql: string[], hadError: boolean): void {
+    void handleScriptCommit(connectionId, succeededSql, hadError).catch((error) => {
+      console.warn("[silk.transaction] commit check failed", connectionId, error);
+    });
+  }
+
   /** Connection the owner's current run is using, if one is running. */
   getRunConnectionId(ownerId: string): string | null {
     return this.runtimes.get(ownerId)?.activeRunConnectionId ?? null;
@@ -546,6 +553,8 @@ class QueryExecutionServiceImpl {
 
       await ensureExecutionConnection(connectionId!);
       const readOnly = ConfigurationService.getValue("database.readOnly");
+      const succeededSql: string[] = [];
+      let hadError = false;
 
       for (let index = 0; index < boundList.length; index += 1) {
         if (!this.isCurrentRun(ownerId, generation)) {
@@ -591,6 +600,7 @@ class QueryExecutionServiceImpl {
             throw new Error("Invalid query result payload from desktop bridge.");
           }
 
+          succeededSql.push(item.sql);
           this.commitTab(ownerId, {
             sql: item.sql,
             executedSql: item.bound.sql,
@@ -624,6 +634,7 @@ class QueryExecutionServiceImpl {
             return;
           }
 
+          hadError = true;
           const message = this.formatQueryFailureMessage(error);
           const linked = buildLinkedErrorLog(message, item.range ?? null);
           this.commitTab(ownerId, {
@@ -648,6 +659,7 @@ class QueryExecutionServiceImpl {
           // Continue remaining statements so N selections still yield N tabs.
         }
       }
+      this.reconcileScriptCommit(connectionId!, succeededSql, hadError);
     } catch (error) {
       // Connection / setup failure before any statement.
       this.handleRunError(
@@ -851,6 +863,8 @@ class QueryExecutionServiceImpl {
       const scriptTimeoutSec =
         resolveScriptQueryTimeoutSec(configuredTimeout);
 
+      const succeededScriptSql: string[] = [];
+
       for (let index = 0; index < boundList.length; index += 1) {
         if (!this.isCurrentRun(ownerId, generation)) {
           void AppLogService.warn(
@@ -913,6 +927,7 @@ class QueryExecutionServiceImpl {
           }
 
           successCount += 1;
+          succeededScriptSql.push(item.sql);
           if (payload.kind === "resultSet") {
             resultSetCount += 1;
             this.commitTab(ownerId, {
@@ -1013,6 +1028,8 @@ class QueryExecutionServiceImpl {
         `Script result tab committed. runId=${scriptRunId} ownerId=${ownerId} groupId=${viewGroupId} successfulBatches=${successCount} failedBatches=${errorCount} resultSets=${resultSetCount}`,
         "query.executeScript",
       );
+
+      this.reconcileScriptCommit(connectionId!, succeededScriptSql, errorCount > 0);
 
       if (errorCount > 0 && lastErrorMessage) {
         applySqlErrorMarkers(lastErrorMessage, lastErrorRange, {

@@ -660,6 +660,10 @@ export const enMessages = {
       rollbackConfirm:
         "Roll back all uncommitted changes on {name}? This cannot be undone.",
       committed: "Committed.",
+      scriptCommitTitle: "Commit",
+      scriptCommitMessage: "The COMMIT in your SQL has not taken effect yet. Commit now on {name}? Changes already pending are committed too.",
+      keepPending: "Keep pending",
+      stillOpen: "A transaction is still open (depth {n}). Press Commit again.",
       nothingToCommit: "Nothing to commit.",
       commitFailed: "Commit failed — {message}",
       rolledBack: "Rolled back.",
