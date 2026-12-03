@@ -248,15 +248,14 @@ class EditorGroupsServiceImpl {
     const fromGroup = this.groups.get(fromGroupId);
     const toGroup = this.groups.get(toGroupId);
     if (!fromGroup || !toGroup) return;
-    const entry = fromGroup.extractTab(tabId);
-    if (!entry) return;
+    this.moveAsOneStep(() => {
+      const entry = fromGroup.extractTab(tabId);
+      if (!entry) return;
 
-    toGroup.insertTab(entry, index);
-    this.focusedGroupId = toGroupId;
-    this.collapseIfEmpty(fromGroupId, fromGroup);
-    this.syncEditorHost();
-    this.fireDidChange();
-    this.fireAnyGroupDidChange();
+      toGroup.insertTab(entry, index);
+      this.focusedGroupId = toGroupId;
+      this.collapseIfEmpty(fromGroupId, fromGroup);
+    });
   }
 
   /**
@@ -273,30 +272,45 @@ class EditorGroupsServiceImpl {
     position: "before" | "after",
   ): EditorGroupId | null {
     const fromGroup = this.groups.get(fromGroupId);
-    if (!fromGroup) return null;
-    const entry = fromGroup.extractTab(tabId);
-    if (!entry) return null;
+    if (!fromGroup || !fromGroup.getTabs().some((tab) => tab.id === tabId)) return null;
 
     const newGroupId = createGroupId();
-    const newGroup = new EditorServiceImpl();
-    newGroup.setEnablePreviewEditors(fromGroup.getEnablePreviewEditors());
-    // Register before insertTab(): registerGroup() wires the untitled-label factory and
-    // change listeners other code assumes are present as soon as the group exists.
-    this.registerGroup(newGroupId, newGroup, fromGroupId);
-    newGroup.insertTab(entry);
-    this.layout = splitLeaf(
-      this.layout,
-      referenceGroupId,
-      direction,
-      newGroupId,
-      position,
-    );
-    this.focusedGroupId = newGroupId;
-    this.collapseIfEmpty(fromGroupId, fromGroup);
+    this.moveAsOneStep(() => {
+      const entry = fromGroup.extractTab(tabId)!;
+      const newGroup = new EditorServiceImpl();
+      newGroup.setEnablePreviewEditors(fromGroup.getEnablePreviewEditors());
+      // Register before insertTab(): registerGroup() wires the untitled-label factory and
+      // change listeners other code assumes are present as soon as the group exists.
+      this.registerGroup(newGroupId, newGroup, fromGroupId);
+      newGroup.insertTab(entry);
+      this.layout = splitLeaf(
+        this.layout,
+        referenceGroupId,
+        direction,
+        newGroupId,
+        position,
+      );
+      this.focusedGroupId = newGroupId;
+      this.collapseIfEmpty(fromGroupId, fromGroup);
+    });
+    return newGroupId;
+  }
+
+  /**
+   * Runs a tab move with change notifications held back until it is complete. Between leaving
+   * one group and entering the other the tab belongs to neither; a listener seeing that would
+   * treat it as closed and drop its per-tab state (e.g. which connection an editor is bound to).
+   */
+  private moveAsOneStep(move: () => void): void {
+    this.isRebuildingGroups = true;
+    try {
+      move();
+    } finally {
+      this.isRebuildingGroups = false;
+    }
     this.syncEditorHost();
     this.fireDidChange();
     this.fireAnyGroupDidChange();
-    return newGroupId;
   }
 
   /** Closes `id`. No-op when it is the last remaining group. */
