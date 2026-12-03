@@ -123,13 +123,28 @@ function splitSqlStatementsForWriteDetection(sql: string): string[] {
  * a column named `comment`, a procedure called without `EXEC`, or any unrecognised statement.
  */
 export function isRepeatableReadSql(sql: string): boolean {
-  const code = sql.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
+  const code = codeOnly(sql);
   return (
     /^[\s(]*(select|with|show|explain|describe)\b/i.test(code) &&
     !NESTED_WRITE_SQL_PATTERN.test(code) &&
     !/\binto\b/i.test(code) &&
     !/;\s*\S/.test(code)
   );
+}
+
+/** `sql` without string literals and comments, for keyword checks. */
+function codeOnly(sql: string): string {
+  return sql.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
+}
+
+/** True when a COMMIT statement appears anywhere in `sql`. */
+export function containsCommit(sql: string): boolean {
+  return /(^|[;\r\n]|\bbegin\b|\belse\b)\s*commit\b/i.test(codeOnly(sql));
+}
+
+/** True when the last statement of `sql` is a COMMIT, so nothing runs after it. */
+export function endsWithCommit(sql: string): boolean {
+  return /(^|[;\r\n])\s*commit(\s+(work|transaction|tran))?[\s;]*$/i.test(codeOnly(sql));
 }
 
 export function isDdlSql(sql: string): boolean {
