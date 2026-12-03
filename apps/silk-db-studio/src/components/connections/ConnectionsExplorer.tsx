@@ -719,6 +719,8 @@ function ProfileTree({
         {...{ [SILK_PROFILE_ROW_ATTR]: profile.id }}
         onContextMenu={(event) => {
           event.preventDefault();
+          // Selecting a connection drops the object selection, as in any single-selection tree.
+          onSelectObject(null);
           setProfileMenu({ x: event.clientX, y: event.clientY });
         }}
       >
@@ -768,6 +770,7 @@ function ProfileTree({
           }}
           onClick={() => {
             if (shouldSuppressProfileReorderClick()) return;
+            onSelectObject(null);
             EditorConnectionBindingService.setExplorerProfileId(profile.id);
             ConnectionService.setActiveProfile(profile.id);
           }}
