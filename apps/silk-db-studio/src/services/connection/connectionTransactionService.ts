@@ -49,6 +49,11 @@ class ConnectionTransactionServiceImpl {
     return Boolean(connectionId && this.dirty.has(connectionId));
   }
 
+  /** Every connection with uncommitted changes, in the order they became pending. */
+  getPendingIds(): string[] {
+    return [...this.dirty];
+  }
+
   markDirty(connectionId: string): void {
     if (this.dirty.has(connectionId)) return;
     this.dirty.add(connectionId);
@@ -146,6 +151,21 @@ export async function handleScriptCommit(
     cancelLabel: tKey("app.transaction.keepPending"),
   });
   if (confirmed) await commitConnection(connectionId);
+}
+
+/**
+ * Asks before an action that ends a session (disconnect, reconnect, delete, app close) when it
+ * has uncommitted changes. True to go ahead, including when nothing is pending.
+ */
+export async function confirmDiscardPending(connectionIds: string[]): Promise<boolean> {
+  const pending = connectionIds.filter((id) => ConnectionTransactionService.isDirty(id));
+  if (pending.length === 0) return true;
+  return ConfirmDialogService.confirm({
+    title: tKey("app.transaction.discardTitle"),
+    message: tKey("app.transaction.discardMessage").replace("{names}", pending.map(connectionDisplayName).join(", ")),
+    confirmLabel: tKey("app.transaction.discardProceed"),
+    danger: true,
+  });
 }
 
 /** Commits the pending transaction for `connectionId` (status bar action). */

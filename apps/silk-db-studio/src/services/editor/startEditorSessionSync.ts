@@ -5,6 +5,10 @@ import { EditorConnectionBindingService } from "../connection/editorConnectionBi
 import type { EditorConnectionBinding } from "../connection/editorConnectionBindingService";
 import { ConnectionService } from "../connection/connectionService";
 import {
+  ConnectionTransactionService,
+  confirmDiscardPending,
+} from "../connection/connectionTransactionService";
+import {
   getPackageDdlBuffer,
   seedPackageDdlBuffers,
   type PackageDdlBufferState,
@@ -34,6 +38,8 @@ function captureDbSession(
 export function startEditorSessionSync(): () => void {
   return startSharedEditorSessionSync({
     captureSnapshot: captureDbSession,
+    // Closing the window ends every session, so ask first while anything is uncommitted.
+    canClose: () => confirmDiscardPending(ConnectionTransactionService.getPendingIds()),
     beforeRestore: (raw) => {
       const stored = raw as DbStoredEditorSession | null;
       // The package DDL editor reads its buffer on mount during snapshot application.

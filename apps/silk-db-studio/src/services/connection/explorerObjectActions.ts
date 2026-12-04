@@ -361,11 +361,20 @@ export function buildSchemaMenuItems(options?: {
 export function buildProfileMenuItems(options: {
   isConnected: boolean;
   hasConnectedProfiles?: boolean;
+  hasPendingTransaction?: boolean;
 }): ExplorerMenuItem[] {
   const hasConnectedProfiles = options.hasConnectedProfiles ?? options.isConnected;
+  const transactionItems: ExplorerMenuItem[] = options.hasPendingTransaction
+    ? [
+        { id: "commit", label: I18nService.t("app.transaction.commit"), enabled: true },
+        { id: "rollback", label: I18nService.t("app.transaction.rollback"), enabled: true },
+      ]
+    : [];
   return [
+    ...transactionItems,
     {
       id: "newQuery",
+      separator: transactionItems.length > 0,
       label: I18nService.t("app.explorer.newQueryWithConnection"),
       enabled: true,
     },

@@ -347,3 +347,14 @@ html.silk-explorer-dragging * {
   opacity: 0.5;
   cursor: default;
 }
+
+/* Uncommitted changes on this connection; same amber family as the status bar indicator. */
+.connections-explorer__pending-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background-color: #d18616;
+  vertical-align: middle;
+}

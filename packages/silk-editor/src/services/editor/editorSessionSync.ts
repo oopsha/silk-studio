@@ -7,6 +7,7 @@ import {
   saveEditorSessionSnapshot,
 } from "./editorSessionStorage";
 import { readTextFileAtPath } from "./editorFileIO";
+import { createWindowCloseHandler } from "./windowCloseHandler";
 
 const PERSIST_DEBOUNCE_MS = 400;
 const CLOSE_PERSIST_TIMEOUT_MS = 2_000;
@@ -30,6 +31,8 @@ export type EditorSessionSyncOptions = {
   subscribeToChanges?: (
     schedulePersist: () => void,
   ) => Array<() => void>;
+  /** Asked before the window closes; resolve false to keep it open. */
+  canClose?: () => Promise<boolean>;
 };
 
 async function resolveFilesystemTabs(
@@ -118,15 +121,19 @@ export function startEditorSessionSync(
 
     if (isTauri()) {
       try {
-        const unlistenClose = await getCurrentWindow().onCloseRequested(async () => {
-          if (closing) return;
-          closing = true;
-          if (debounceTimer !== null) {
-            clearTimeout(debounceTimer);
-            debounceTimer = null;
-          }
-          await persistBeforeClose();
-        });
+        const unlistenClose = await getCurrentWindow().onCloseRequested(
+          createWindowCloseHandler({
+            canClose: options.canClose,
+            beforeClose: async () => {
+              closing = true;
+              if (debounceTimer !== null) {
+                clearTimeout(debounceTimer);
+                debounceTimer = null;
+              }
+              await persistBeforeClose();
+            },
+          }),
+        );
         if (disposed) unlistenClose();
         else unlisteners.push(unlistenClose);
       } catch {

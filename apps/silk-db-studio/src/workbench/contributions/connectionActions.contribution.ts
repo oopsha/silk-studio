@@ -13,6 +13,7 @@ import {
 } from "../../services/connection/connectionExportService";
 import { ConnectionExportDialogService } from "../../services/connection/connectionExportDialogService";
 import { formatErrorMessage } from "../../services/formatErrorMessage";
+import { confirmDiscardPending } from "../../services/connection/connectionTransactionService";
 
 function updateConnectionContextKeys(): void {
   const profile = ConnectionService.getActiveProfile();
@@ -46,11 +47,14 @@ CommandsRegistry.registerCommand("silk.connection.connect", async () => {
 CommandsRegistry.registerCommand("silk.connection.disconnect", async () => {
   const profile = ConnectionService.getActiveProfile();
   if (!profile || !ConnectionService.isConnected(profile.id)) return;
+  if (!(await confirmDiscardPending([profile.id]))) return;
   await ConnectionService.disconnect(profile.id);
 });
 
 CommandsRegistry.registerCommand("silk.connection.disconnectAll", async () => {
-  for (const profile of ConnectionService.getConnectedProfiles()) {
+  const connected = ConnectionService.getConnectedProfiles();
+  if (!(await confirmDiscardPending(connected.map((profile) => profile.id)))) return;
+  for (const profile of connected) {
     await ConnectionService.disconnect(profile.id);
   }
 });
@@ -77,7 +81,7 @@ CommandsRegistry.registerCommand("silk.connection.delete", async () => {
     confirmLabel: "Delete",
     danger: true,
   });
-  if (!confirmed) return;
+  if (!confirmed || !(await confirmDiscardPending([profile.id]))) return;
   await ConnectionService.deleteProfile(profile.id);
 });
 
