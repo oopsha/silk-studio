@@ -747,18 +747,19 @@ function App() {
     void getCurrentWindow().hide().catch(() => undefined).finally(() => { void exitApp(); });
   }, [quickMode, quickDialogOpen]);
   // The "file already exists" question needs more room than the small job window has.
-  // A result (done or failed) gets exactly the height its text needs; the multi-archive list is wider.
+  // Every other dialog (progress, password, result) gets exactly the height its content needs;
+  // the multi-archive list is wider.
   const quickConflict = extractionController.state?.phase === "conflict";
   const quickSummary = extractionController.state?.phase === "done" && extractionController.state.kind === "batch";
-  const quickResult = extractionController.state?.phase === "done" || extractionController.state?.phase === "error"
-    || (compressionProgress === null && (completedArchive !== null || compressionError !== null));
+  // Changes whenever a different dialog is drawn.
+  const quickView = `${extractionController.state?.phase ?? ""} ${compressionProgress !== null} ${completedArchive !== null} ${compressionError !== null}`;
   useEffect(() => {
     if (!quickMode) return;
     const appWindow = getCurrentWindow();
     const resize = async () => {
       const width = quickConflict || quickSummary ? 520 : 460;
-      await appWindow.setSize(new LogicalSize(width, quickConflict || quickSummary ? 440 : 230));
-      if (quickResult) {
+      if (quickConflict || quickSummary) await appWindow.setSize(new LogicalSize(width, 440));
+      if (!quickConflict) {
         // Measure after the new width has been laid out: long paths wrap.
         await new Promise((resolve) => window.setTimeout(resolve, 50));
         const height = dialogContentHeight();
@@ -767,7 +768,7 @@ function App() {
       await appWindow.center();
     };
     void resize().catch(() => undefined);
-  }, [quickMode, quickConflict, quickSummary, quickResult]);
+  }, [quickMode, quickConflict, quickSummary, quickView]);
   // Started from an Explorer/Finder menu: do what was asked with the given paths.
   // No cleanup flag: the request is handed out once, so dropping it when StrictMode re-runs the
   // effect (development) would lose it.
@@ -933,7 +934,7 @@ function App() {
       }} /> : null}
       <CommandPalette />
       <ConfirmDialog />
-      <AboutDialog appName="Silk Zip" appVersion="0.1.0" fetchRuntimeInfo={false} showDatabaseRuntimeInfo={false} showLogFolderAction={false} showAiCallLogAction={false} extraAction={{ label: tr("오픈 소스 라이선스"), onClick: () => setLicensesOpen(true) }} />
+      <AboutDialog appName="Silk Zip" appVersion="1.1.1" fetchRuntimeInfo={false} showDatabaseRuntimeInfo={false} showLogFolderAction={false} showAiCallLogAction={false} extraAction={{ label: tr("오픈 소스 라이선스"), onClick: () => setLicensesOpen(true) }} />
       {licensesOpen ? <LicensesDialog onClose={closeLicenses} /> : null}
       <ExtractDialog controller={extractionController} />
     </main>
