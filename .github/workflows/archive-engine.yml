@@ -2,6 +2,8 @@ name: Shared archive engine
 on:
   workflow_dispatch:
   push:
+    # Branches only: path filters are not applied to tag pushes, so releases would run this.
+    branches: ['**']
     paths: ['crates/silk-archive/**', '.github/workflows/archive-engine.yml']
   pull_request:
     paths: ['crates/silk-archive/**', '.github/workflows/archive-engine.yml']
