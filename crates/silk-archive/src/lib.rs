@@ -41,6 +41,11 @@ unsafe extern "C" {
         callback: Option<DetailCallback>,
         context: *mut c_void,
     ) -> c_int;
+    fn silk_7zip_list_entries(
+        archive_path: *const c_char,
+        callback: Option<EntryCallback>,
+        context: *mut c_void,
+    ) -> c_int;
     fn silk_7zip_list_split_zip(
         archive_path: *const c_char,
         entry_callback: Option<SplitZipEntryCallback>,
@@ -96,6 +101,10 @@ pub use create::{
     create_zip_entries_with_split, ArchiveFormat, CreateInput, CreateProgress, CreateResult, ZipDiagnostics,
     ZipFileTiming,
 };
+
+/// A listing beyond these is rejected: it is held in memory and sent to the UI as one value.
+const MAX_LISTED_ENTRIES: usize = 1_000_000;
+const MAX_LISTED_NAME_BYTES: usize = 128 * 1024 * 1024;
 
 type SplitZipEntryCallback = unsafe extern "C" fn(
     name: *const c_char,
@@ -183,9 +192,9 @@ unsafe extern "C" fn collect_split_zip_entry(
         }
     };
     context.name_bytes = context.name_bytes.saturating_add(name.len());
-    if context.entries.len() >= 100_000 || context.name_bytes > 16 * 1024 * 1024 {
+    if context.entries.len() >= MAX_LISTED_ENTRIES || context.name_bytes > MAX_LISTED_NAME_BYTES {
         context.error = Some(
-            "이 파일은 현재 목록 표시 한도(10만 항목 또는 이름 합계 16MB)를 초과합니다.".into(),
+            "이 파일은 현재 목록 표시 한도(100만 항목 또는 이름 합계 128MB)를 초과합니다.".into(),
         );
         return 1;
     }
@@ -206,6 +215,102 @@ type DetailCallback = unsafe extern "C" fn(
     attributes_set: c_int,
     context: *mut c_void,
 ) -> c_int;
+
+type EntryCallback = unsafe extern "C" fn(
+    path: *const c_char,
+    size: u64,
+    size_set: c_int,
+    is_directory: c_int,
+    is_encrypted: c_int,
+    packed_size: u64,
+    packed_set: c_int,
+    modified: i64,
+    modified_set: c_int,
+    crc: u32,
+    crc_set: c_int,
+    method: *const c_char,
+    attributes: u32,
+    attributes_set: c_int,
+    context: *mut c_void,
+) -> c_int;
+
+struct EntryListing {
+    entries: Vec<ArchiveEntry>,
+    name_bytes: usize,
+    error: Option<String>,
+}
+
+unsafe extern "C" fn collect_entry(
+    path: *const c_char,
+    size: u64,
+    size_set: c_int,
+    is_directory: c_int,
+    is_encrypted: c_int,
+    packed_size: u64,
+    packed_set: c_int,
+    modified: i64,
+    modified_set: c_int,
+    crc: u32,
+    crc_set: c_int,
+    method: *const c_char,
+    attributes: u32,
+    attributes_set: c_int,
+    context: *mut c_void,
+) -> c_int {
+    let listing = &mut *context.cast::<EntryListing>();
+    let Some(path) = string(path) else { return 1 };
+    // The SDK separates folders with backslashes on Windows and leaves the slash off folders;
+    // listings elsewhere use "a/b/" for a folder.
+    let mut name: String = path.replace('\\', "/").nfc().collect();
+    let directory = is_directory != 0;
+    if directory && !name.ends_with('/') {
+        name.push('/');
+    }
+    listing.name_bytes = listing.name_bytes.saturating_add(name.len());
+    if listing.entries.len() >= MAX_LISTED_ENTRIES || listing.name_bytes > MAX_LISTED_NAME_BYTES {
+        listing.error = Some(
+            "이 파일은 현재 목록 표시 한도(100만 항목 또는 이름 합계 128MB)를 초과합니다.".into(),
+        );
+        return 1;
+    }
+    let method = string(method).filter(|method| !method.is_empty());
+    let encrypted = is_encrypted != 0;
+    let mut entry = ArchiveEntry::basic(name, (size_set != 0).then_some(size), directory, encrypted);
+    entry.packed_size = (packed_set != 0).then_some(packed_size);
+    entry.modified = (modified_set != 0).then_some(modified);
+    entry.crc = (crc_set != 0).then_some(crc);
+    if encrypted {
+        entry.encryption = method.as_deref().and_then(encryption_of);
+    }
+    entry.method = method;
+    entry.attributes = (attributes_set != 0).then_some(attributes);
+    listing.entries.push(entry);
+    0
+}
+
+/// Lists a ZIP from its central directory with the 7-Zip SDK. `None` when the SDK cannot read it
+/// (or finds nothing), so the caller falls back to libarchive.
+fn list_zip_with_sdk(path: &Path) -> Result<Option<ArchiveListing>, String> {
+    let Some(path_string) = path.to_str() else { return Ok(None) };
+    let Ok(path_c) = CString::new(path_string) else { return Ok(None) };
+    let mut listing = EntryListing { entries: Vec::new(), name_bytes: 0, error: None };
+    let status = unsafe {
+        silk_7zip_list_entries(path_c.as_ptr(), Some(collect_entry), (&mut listing as *mut EntryListing).cast())
+    };
+    if let Some(error) = listing.error {
+        return Err(error);
+    }
+    if status != 0 || listing.entries.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(ArchiveListing {
+        path: path.to_string_lossy().into_owned(),
+        format: "ZIP".into(),
+        engine: "7-Zip SDK".into(),
+        entries: listing.entries,
+        warnings: Vec::new(),
+    }))
+}
 
 struct EntryDetail {
     packed_size: Option<u64>,
@@ -327,6 +432,15 @@ pub fn list_archive(path: &Path) -> Result<ArchiveListing, String> {
     {
         return list_split_zip(path);
     }
+    if path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+    {
+        if let Some(listing) = list_zip_with_sdk(path)? {
+            return Ok(listing);
+        }
+    }
     let handle = unsafe { archive_read_new() };
     if handle.is_null() {
         return Err("압축 엔진을 초기화하지 못했습니다.".into());
@@ -375,9 +489,9 @@ pub fn list_archive(path: &Path) -> Result<ArchiveListing, String> {
         // macOS libarchive hands back decomposed (NFD) names; show them composed like everywhere else.
         let name: String = name.nfc().collect();
         name_bytes += name.len();
-        if entries.len() >= 100_000 || name_bytes > 16 * 1024 * 1024 {
+        if entries.len() >= MAX_LISTED_ENTRIES || name_bytes > MAX_LISTED_NAME_BYTES {
             return Err(
-                "이 파일은 현재 목록 표시 한도(10만 항목 또는 이름 합계 16MB)를 초과합니다.".into(),
+                "이 파일은 현재 목록 표시 한도(100만 항목 또는 이름 합계 128MB)를 초과합니다.".into(),
             );
         }
         let size = unsafe {

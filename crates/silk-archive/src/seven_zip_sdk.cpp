@@ -17,6 +17,11 @@
 // The stock Deflate codec registration is excluded from the SDK list: SilkDeflate
 // (parallel_deflate.h) registers the same codec id.
 
+#include <unordered_set>
+#include <thread>
+#include <system_error>
+#include <cwctype>
+#include <atomic>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -691,7 +696,9 @@ static void prefer_utf8_zip_names(IInArchive *archive, UInt32 items) {
     CPropVariant path;
     if (archive->GetProperty(i, kpidPath, &path) != S_OK || path.vt != VT_BSTR) continue;
     for (const wchar_t *c = path.bstrVal; *c; ++c) {
-      if (*c == 0xFFFD) { valid = false; break; }
+      // A byte that is not UTF-8 comes back as U+EF80..U+EFFF (7-Zip keeps it so it can be
+      // restored), or as U+FFFD.
+      if (*c == 0xFFFD || (*c >= 0xEF80 && *c <= 0xEFFF)) { valid = false; break; }
       if (*c > 0x7F) non_ascii = true;
     }
   }
@@ -726,6 +733,17 @@ static int selection_index(const std::vector<UString> &selections, const UString
   return -1;
 }
 
+// State shared by the workers of a parallel extraction. `lock` also serialises the caller's
+// progress and conflict callbacks, which are not written to be re-entered.
+struct SharedExtract {
+  std::mutex lock;
+  std::mutex folders;
+  std::atomic<bool> abort{false};
+  UInt64 total = 0;
+  UInt64 completed = 0;
+  UInt32 done = 0;
+};
+
 class SilkExtractCallback final : public IArchiveExtractCallback,
                                   public ICryptoGetTextPassword,
                                   public CMyUnknownImp {
@@ -745,14 +763,24 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
   // Normalised ("/" separators, no trailing slash) archive paths chosen for extraction.
   std::vector<UString> selections;
   bool test_only = false;
+  SharedExtract *shared = nullptr;
+
+  // A worker extracts one batch after another; `completed` starts at zero in each.
+  void begin_batch() {
+    reported_ = 0;
+    completed_ = 0;
+  }
+  void end_batch(UInt64 size) {
+    std::lock_guard<std::mutex> guard(shared->lock);
+    if (size > reported_) shared->completed += size - reported_;
+    reported_ = size;
+  }
 
   Z7_COM7F_IMF(SetTotal(UInt64 total)) { total_ = total; return S_OK; }
 
   Z7_COM7F_IMF(SetCompleted(const UInt64 *completed)) {
     completed_ = completed ? *completed : 0;
-    if (progress_ && progress_(completed_, total_, done_, total_items_, progress_context_))
-      return E_ABORT;
-    return S_OK;
+    return report(false);
   }
 
   Z7_COM7F_IMF(GetStream(UInt32 index, ISequentialOutStream **stream, Int32 mode)) {
@@ -769,6 +797,7 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
       skipped_item_ = dir_value.vt == VT_BOOL && dir_value.boolVal != VARIANT_FALSE;
       return S_OK;
     }
+    if (shared && shared->abort) return E_ABORT;
     if (mode != NArchive::NExtract::NAskMode::kExtract) {
       skipped_item_ = true;
       return S_OK;
@@ -782,9 +811,7 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
     archive_->GetProperty(index, kpidMTime, &time_value);
     const bool is_dir = dir_value.vt == VT_BOOL && dir_value.boolVal != VARIANT_FALSE;
 
-    UString path = path_value.vt == VT_BSTR ? UString(path_value.bstrVal) : fallback_name_;
-    if (path.IsEmpty()) path = fallback_name_;
-    if (!selections.empty()) path = relative_to_selection(path);
+    const UString path = target_name(path_value);
     FString full;
     if (!safe_target(path, full)) {
       fail("unsafe_path");
@@ -801,7 +828,7 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
       return S_OK;
     }
     if (is_dir) {
-      NWindows::NFile::NDir::CreateComplexDir(full);
+      create_folders(full);
       is_dir_ = true;
       return S_OK;
     }
@@ -810,7 +837,11 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
     int last = -1;
     for (unsigned i = 0; i < full.Len(); ++i)
       if (IS_PATH_SEPAR(full[i])) last = static_cast<int>(i);
-    if (last > 0) NWindows::NFile::NDir::CreateComplexDir(full.Left(static_cast<unsigned>(last)));
+    if (last > 0) {
+      // Neighbouring entries usually share their folder: create it only when it changes.
+      const FString parent = full.Left(static_cast<unsigned>(last));
+      if (parent != last_parent_ && create_folders(parent)) last_parent_ = parent;
+    }
     NWindows::NFile::NFind::CFileInfo info;
     if (info.Find(full)) {
       if (conflict_ && !info.IsDir()) {
@@ -826,8 +857,15 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
 #endif
         AString utf8_full = UnicodeStringToMultiByte(fs2us(full), CP_UTF8);
         char rename_to[4096] = {0};
-        const int answer = conflict_(utf8_full.Ptr(), info.Size, filetime_to_unix(old_time), new_size, new_modified,
-                                     rename_to, sizeof(rename_to), conflict_context_);
+        int answer;
+        {
+          std::unique_lock<std::mutex> guard;
+          if (shared) guard = std::unique_lock<std::mutex>(shared->lock);
+          if (shared && shared->abort) return E_ABORT;
+          answer = conflict_(utf8_full.Ptr(), info.Size, filetime_to_unix(old_time), new_size, new_modified,
+                             rename_to, sizeof(rename_to), conflict_context_);
+          if (answer == 3 && shared) shared->abort = true;
+        }
         if (answer == 3) return E_ABORT;
         if (answer == 2 && rename_to[0] != 0) {
           full = file_system_path(rename_to);
@@ -891,10 +929,7 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
         if (!current_.IsEmpty()) NWindows::NFile::NDir::DeleteFileAlways(current_);
       }
     }
-    ++done_;
-    if (progress_ && progress_(completed_, total_, done_, total_items_, progress_context_))
-      return E_ABORT;
-    return S_OK;
+    return report(true);
   }
 
   Z7_COM7F_IMF(CryptoGetTextPassword(BSTR *value)) {
@@ -902,12 +937,51 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
     *value = nullptr;
     if (password_.IsEmpty()) {
       result_->need_password = 1;
+      if (shared) shared->abort = true;
       return E_ABORT;
     }
     return StringToBstr(password_, value);
   }
 
+ public:
+  // The path an entry is written to, relative to the destination.
+  UString target_name(const PROPVARIANT &value) const {
+    UString path = value.vt == VT_BSTR ? UString(value.bstrVal) : fallback_name_;
+    if (path.IsEmpty()) path = fallback_name_;
+    if (!selections.empty()) path = relative_to_selection(path);
+    return path;
+  }
+
  private:
+  // CreateComplexDir gives up when another thread creates one of the levels first, so
+  // parallel workers take turns.
+  bool create_folders(const FString &path) {
+    std::unique_lock<std::mutex> guard;
+    if (shared) guard = std::unique_lock<std::mutex>(shared->folders);
+    return NWindows::NFile::NDir::CreateComplexDir(path);
+  }
+
+  HRESULT report(bool item_done) {
+    if (!shared) {
+      if (item_done) ++done_;
+      if (progress_ && progress_(completed_, total_, done_, total_items_, progress_context_)) return E_ABORT;
+      return S_OK;
+    }
+    std::lock_guard<std::mutex> guard(shared->lock);
+    if (item_done) {
+      ++shared->done;
+    } else if (completed_ > reported_) {
+      shared->completed += completed_ - reported_;
+      reported_ = completed_;
+    }
+    if (shared->abort) return E_ABORT;
+    if (progress_ && progress_(shared->completed, shared->total, shared->done, total_items_, progress_context_)) {
+      shared->abort = true;
+      return E_ABORT;
+    }
+    return S_OK;
+  }
+
   // Drops the parent folders of the matching selection so "a/b/c/x" selected via "a/b/c"
   // is written as "c/x".
   UString relative_to_selection(const UString &path) const {
@@ -972,7 +1046,80 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
   UInt64 total_ = 0;
   UInt64 completed_ = 0;
   UInt32 done_ = 0;
+  UInt64 reported_ = 0;
+  FString last_parent_;
 };
+
+// A run of neighbouring entries that one worker extracts in one call.
+struct ExtractBatch {
+  std::vector<UInt32> indices;
+  UInt64 size = 0;
+};
+
+// Half of the logical processors, which is the number of physical cores on a CPU with
+// simultaneous multithreading, but at least 2 and at most 8. Measured on a 4-core, 8-thread
+// laptop with the virus scanner excluded (11 GB, 121,628 files): 2 threads 134 s, 4 threads 86 s,
+// 8 threads 125 s. With the scanner active it used most of the CPU and the times were far longer.
+// The upper limit is not measured on CPUs with more than 8 cores.
+unsigned extract_thread_count() {
+  const unsigned logical = std::thread::hardware_concurrency();
+  if (logical < 2) return 1;
+  return (std::max)(2u, (std::min)(logical / 2, 8u));
+}
+
+constexpr size_t kBatchItems = 64;
+constexpr UInt64 kBatchBytes = 16ULL << 20;
+
+// Splits the work into batches, or returns false when the entries must be written in archive
+// order: two of them name the same file, or one could collide with a renamed copy of another.
+bool plan_batches(IInArchive *archive, const std::vector<UInt32> &indices, UInt32 items,
+                  const SilkExtractCallback &names, std::vector<ExtractBatch> &batches, UInt64 &total) {
+  const UInt32 count = indices.empty() ? items : static_cast<UInt32>(indices.size());
+  std::unordered_set<std::wstring> seen;
+  seen.reserve(count);
+  std::vector<std::wstring> numbered;  // "a (2).txt" recorded as "a.txt"
+  ExtractBatch batch;
+  total = 0;
+  for (UInt32 n = 0; n < count; ++n) {
+    const UInt32 index = indices.empty() ? n : indices[n];
+    CPropVariant path, dir, size_value;
+    if (archive->GetProperty(index, kpidPath, &path) != S_OK ||
+        archive->GetProperty(index, kpidIsDir, &dir) != S_OK ||
+        archive->GetProperty(index, kpidSize, &size_value) != S_OK)
+      return false;
+    if (!(dir.vt == VT_BOOL && dir.boolVal != VARIANT_FALSE)) {
+      const UString name = normalize_archive_path(names.target_name(path));
+      std::wstring key(name.Ptr(), name.Len());
+      for (wchar_t &c : key) c = static_cast<wchar_t>(std::towlower(c));
+      // Windows drops trailing dots and spaces, so such names can alias each other.
+      for (size_t i = 0; i < key.size(); ++i)
+        if ((key[i] == L'.' || key[i] == L' ') && (i + 1 == key.size() || key[i + 1] == L'/')) return false;
+      const size_t slash = key.rfind(L'/');
+      size_t dot = key.rfind(L'.');
+      if (dot == std::wstring::npos || (slash != std::wstring::npos && dot < slash)) dot = key.size();
+      if (dot > 0 && key[dot - 1] == L')') {
+        size_t digit = dot - 1;
+        while (digit > 0 && key[digit - 1] >= L'0' && key[digit - 1] <= L'9') --digit;
+        if (digit < dot - 1 && digit >= 2 && key[digit - 1] == L'(' && key[digit - 2] == L' ')
+          numbered.push_back(key.substr(0, digit - 2) + key.substr(dot));
+      }
+      if (!seen.insert(std::move(key)).second) return false;
+    }
+    UInt64 size = 0;
+    ConvertPropVariantToUInt64(size_value, size);
+    batch.indices.push_back(index);
+    batch.size += size;
+    total += size;
+    if (batch.indices.size() >= kBatchItems || batch.size >= kBatchBytes) {
+      batches.push_back(std::move(batch));
+      batch = ExtractBatch();
+    }
+  }
+  if (!batch.indices.empty()) batches.push_back(std::move(batch));
+  for (const std::wstring &original : numbered)
+    if (seen.count(original)) return false;
+  return true;
+}
 
 }  // namespace
 
@@ -1049,6 +1196,94 @@ extern "C" int silk_7zip_extract(const char *archive_path, const char *output_di
   callback_spec->selections = selections;
   callback_spec->test_only = test_only != 0;
   CMyComPtr<IArchiveExtractCallback> callback = callback_spec;
+
+  // ZIP entries are compressed independently, so several threads, each with its own reader,
+  // can extract them. This mostly hides the per-file cost of creating many small files.
+  const unsigned cores = extract_thread_count();
+  if (!salvage && cores > 1 && opened.format.IsEqualTo_Ascii_NoCase("zip")) {
+    std::vector<ExtractBatch> batches;
+    SharedExtract shared;
+    if (plan_batches(opened.archive, indices, items, *callback_spec, batches, shared.total) &&
+        batches.size() > 1) {
+      opened.archive->Close();
+      const unsigned threads = (std::min)(cores, static_cast<unsigned>(batches.size()));
+      const UInt32 total_items = only_count > 0 ? static_cast<UInt32>(indices.size()) : items;
+      const UString secret = from_utf8(password ? password : "");
+      std::atomic<size_t> next{0};
+      std::vector<SilkExtractResult> results(threads);  // value-initialised
+      std::vector<HRESULT> codes(threads, S_OK);
+
+      auto work = [&](unsigned worker) {
+        try {
+          CInFileStream *stream_spec = new CInFileStream;
+          CMyComPtr<IInStream> stream = stream_spec;
+          HRESULT code = stream_spec->Open(native_archive) ? S_OK : E_FAIL;
+          SilkZipOpenCallback *opener_spec = new SilkZipOpenCallback(native_archive);
+          CMyComPtr<IArchiveOpenCallback> opener = opener_spec;
+          opener_spec->password = secret;
+          OpenedArchive own;
+          if (code == S_OK) code = open_detected(stream, file_name, opener, true, own);
+          if (code != S_OK) {
+            codes[worker] = code;
+            shared.abort = true;
+            return;
+          }
+#ifdef _WIN32
+          UInt32 own_items = 0;
+          if (own.archive->GetNumberOfItems(&own_items) == S_OK) prefer_utf8_zip_names(own.archive, own_items);
+#endif
+          SilkExtractCallback *extract_spec = new SilkExtractCallback(
+              own.archive, destination, fallback, secret, overwrite != 0, total_items, progress,
+              progress_context, &results[worker], conflict, conflict_context);
+          CMyComPtr<IArchiveExtractCallback> extract = extract_spec;
+          extract_spec->selections = selections;
+          extract_spec->test_only = test_only != 0;
+          extract_spec->shared = &shared;
+          while (!shared.abort) {
+            const size_t at = next.fetch_add(1);
+            if (at >= batches.size()) break;
+            extract_spec->begin_batch();
+            code = own.archive->Extract(batches[at].indices.data(),
+                                        static_cast<UInt32>(batches[at].indices.size()),
+                                        test_only ? 1 : 0, extract);
+            if (code != S_OK) {
+              codes[worker] = code;
+              shared.abort = true;
+              break;
+            }
+            extract_spec->end_batch(batches[at].size);
+          }
+          own.archive->Close();
+        } catch (...) {
+          codes[worker] = E_OUTOFMEMORY;
+          shared.abort = true;
+        }
+      };
+
+      std::vector<std::thread> workers;
+      try {
+        for (unsigned worker = 1; worker < threads; ++worker) workers.emplace_back(work, worker);
+      } catch (const std::system_error &) {
+        // The threads that did start, and this one, still finish all batches.
+      }
+      work(0);
+      for (std::thread &thread : workers) thread.join();
+
+      for (const SilkExtractResult &part : results) {
+        out->extracted += part.extracted;
+        out->skipped += part.skipped;
+        out->failed += part.failed;
+        if (out->first_error == 0) out->first_error = part.first_error;
+        if (part.need_password) out->need_password = 1;
+        if (out->message[0] == 0) memcpy(out->message, part.message, sizeof(out->message));
+      }
+      HRESULT outcome = S_OK;
+      for (const HRESULT code : codes)
+        if (code != S_OK && (outcome == S_OK || outcome == E_ABORT)) outcome = code;
+      return static_cast<int>(outcome);
+    }
+  }
+
   result = opened.archive->Extract(indices.empty() ? nullptr : indices.data(),
                                    indices.empty() ? static_cast<UInt32>(-1)
                                                    : static_cast<UInt32>(indices.size()),
@@ -1408,5 +1643,89 @@ extern "C" int silk_7zip_update_archive(const char *archive_path, const char *ou
   out->extracted = removed;
   out->skipped = static_cast<std::uint32_t>(added.size());
   out->failed = renamed_count;
+  return static_cast<int>(result);
+}
+
+// Every entry in one pass, read from the central directory only (libarchive visits each local
+// header, which on a large archive means one seek per entry). A non-zero return stops the listing.
+typedef int (*SilkArchiveEntryCallback)(const char *path, std::uint64_t size, int size_set, int is_directory,
+                                        int is_encrypted, std::uint64_t packed_size, int packed_set,
+                                        std::int64_t modified, int modified_set, std::uint32_t crc, int crc_set,
+                                        const char *method, std::uint32_t attributes, int attributes_set,
+                                        void *context);
+
+extern "C" int silk_7zip_list_entries(const char *archive_path, SilkArchiveEntryCallback callback,
+                                       void *context) {
+  if (!archive_path || !callback) return static_cast<int>(E_INVALIDARG);
+  const FString native_archive = file_system_path(archive_path);
+  CInFileStream *input_spec = new CInFileStream;
+  CMyComPtr<IInStream> input = input_spec;
+  if (!input_spec->Open(native_archive)) return static_cast<int>(E_FAIL);
+  SilkZipOpenCallback *open_spec = new SilkZipOpenCallback(native_archive);
+  CMyComPtr<IArchiveOpenCallback> open_callback = open_spec;
+
+  int separator = -1;
+  for (unsigned i = 0; i < native_archive.Len(); ++i)
+    if (IS_PATH_SEPAR(native_archive[i])) separator = static_cast<int>(i);
+  UString file_name = fs2us(FString(native_archive.Ptr() + (separator >= 0 ? separator + 1 : 0)));
+  OpenedArchive opened;
+  HRESULT result = open_detected(input, file_name, open_callback, true, opened);
+  if (result != S_OK) return static_cast<int>(result);
+
+  UInt32 items = 0;
+  result = opened.archive->GetNumberOfItems(&items);
+  if (result != S_OK) {
+    opened.archive->Close();
+    return static_cast<int>(result);
+  }
+#ifdef _WIN32
+  if (opened.format.IsEqualTo_Ascii_NoCase("zip")) prefer_utf8_zip_names(opened.archive, items);
+#endif
+  for (UInt32 index = 0; index < items; ++index) {
+    CPropVariant path, size, directory, encrypted, packed, modified, crc, method, attributes;
+    if (opened.archive->GetProperty(index, kpidPath, &path) != S_OK || path.vt != VT_BSTR) {
+      result = E_FAIL;
+      break;
+    }
+    opened.archive->GetProperty(index, kpidSize, &size);
+    opened.archive->GetProperty(index, kpidIsDir, &directory);
+    opened.archive->GetProperty(index, kpidEncrypted, &encrypted);
+    opened.archive->GetProperty(index, kpidPackSize, &packed);
+    opened.archive->GetProperty(index, kpidMTime, &modified);
+    opened.archive->GetProperty(index, kpidCRC, &crc);
+    opened.archive->GetProperty(index, kpidMethod, &method);
+    opened.archive->GetProperty(index, kpidAttrib, &attributes);
+
+    bool failed = false;
+    AString utf8_path = UnicodeStringToMultiByte(UString(path.bstrVal), CP_UTF8, '?', failed);
+    if (failed) {
+      result = E_FAIL;
+      break;
+    }
+    AString utf8_method;
+    if (method.vt == VT_BSTR) utf8_method = UnicodeStringToMultiByte(UString(method.bstrVal), CP_UTF8, '?', failed);
+
+    UInt64 size_value = 0, packed_value = 0;
+    const int size_set = ConvertPropVariantToUInt64(size, size_value) ? 1 : 0;
+    const int packed_set = ConvertPropVariantToUInt64(packed, packed_value) ? 1 : 0;
+    std::int64_t unix_time = 0;
+    int modified_set = 0;
+    if (modified.vt == VT_FILETIME) {
+      const UInt64 ticks = (static_cast<UInt64>(modified.filetime.dwHighDateTime) << 32) | modified.filetime.dwLowDateTime;
+      unix_time = static_cast<std::int64_t>(ticks / 10000000ULL) - 11644473600LL;
+      modified_set = 1;
+    }
+    const int crc_set = crc.vt == VT_UI4 ? 1 : 0;
+    const int attributes_set = attributes.vt == VT_UI4 ? 1 : 0;
+    const int is_directory = directory.vt == VT_BOOL && directory.boolVal != VARIANT_FALSE;
+    const int is_encrypted = encrypted.vt == VT_BOOL && encrypted.boolVal != VARIANT_FALSE;
+    if (callback(utf8_path.Ptr(), size_value, size_set, is_directory, is_encrypted, packed_value, packed_set,
+                 unix_time, modified_set, crc_set ? crc.ulVal : 0, crc_set, utf8_method.Ptr(),
+                 attributes_set ? attributes.ulVal : 0, attributes_set, context) != 0) {
+      result = E_ABORT;
+      break;
+    }
+  }
+  opened.archive->Close();
   return static_cast<int>(result);
 }

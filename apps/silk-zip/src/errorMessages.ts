@@ -121,7 +121,7 @@ const MESSAGES: Record<string, string> = {
   "압축 파일 이름을 읽지 못했습니다.": "Could not read the archive name.",
   "분할 ZIP 항목 이름을 읽지 못했습니다.": "Could not read an item name in the split ZIP.",
   "분할 ZIP 파일 이름이 올바른 UTF-8이 아닙니다.": "A split ZIP file name is not valid UTF-8.",
-  "이 파일은 현재 목록 표시 한도(10만 항목 또는 이름 합계 16MB)를 초과합니다.": "This file exceeds the listing limit (100,000 items or 16 MB of names).",
+  "이 파일은 현재 목록 표시 한도(100만 항목 또는 이름 합계 128MB)를 초과합니다.": "This file exceeds the listing limit (1,000,000 items or 128 MB of names).",
   "잘못된 압축 파일 경로입니다.": "Invalid archive path.",
   "분할 ZIP을 열거나 목록을 읽지 못했습니다. 모든 .z01, .z02 등의 조각이 같은 폴더에 있는지 확인하세요. (오류 코드 {})": "Could not open or list the split ZIP. Check that every volume (.z01, .z02, …) is in the same folder. (error code {})",
   "압축 엔진을 초기화하지 못했습니다.": "Could not start the archive engine.",
