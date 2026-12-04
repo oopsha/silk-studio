@@ -59,6 +59,8 @@ import {
   SILK_PROFILE_ROW_ATTR,
 } from "../../services/dnd/profileReorderDrag";
 import "./ConnectionsExplorer.css";
+import { commitConnection, confirmDiscardPending, rollbackConnection } from "../../services/connection/connectionTransactionService";
+import { usePendingConnectionIds } from "../../services/connection/usePendingConnectionIds";
 
 
 type ExpandedMap = Record<string, boolean>;
@@ -202,6 +204,7 @@ function ProfileTree({
   profile,
   isConnected,
   isConnecting,
+  hasPendingTransaction,
   hasConnectedProfiles,
   isActive,
   filter,
@@ -214,6 +217,7 @@ function ProfileTree({
   profile: ConnectionProfile;
   isConnected: boolean;
   isConnecting: boolean;
+  hasPendingTransaction: boolean;
   hasConnectedProfiles: boolean;
   isActive: boolean;
   filter: string;
@@ -375,6 +379,7 @@ function ProfileTree({
   }
 
   async function reconnectProfile() {
+    if (!(await confirmDiscardPending([profile.id]))) return;
     await run(async () => {
       await ConnectionService.reconnect(profile.id);
       onFlash(t("app.explorer.reconnected").replace("{name}", profile.name));
@@ -389,10 +394,17 @@ function ProfileTree({
       case "newQuery":
         openNewQueryForProfile();
         return;
+      case "commit":
+        await run(() => commitConnection(profile.id));
+        return;
+      case "rollback":
+        await run(() => rollbackConnection(profile.id));
+        return;
       case "connect":
         await run(() => ConnectionService.connect(profile.id));
         return;
       case "disconnect":
+        if (!(await confirmDiscardPending([profile.id]))) return;
         await run(() => ConnectionService.disconnect(profile.id));
         return;
       case "reconnect":
@@ -432,6 +444,7 @@ function ProfileTree({
             danger: true,
           });
           if (!confirmed) return;
+          if (!(await confirmDiscardPending([profile.id]))) return;
           await ConnectionService.deleteProfile(profile.id);
         });
         return;
@@ -778,6 +791,7 @@ function ProfileTree({
             if (!isConnected && isConnecting) return;
             void run(async () => {
               if (isConnected) {
+                if (!(await confirmDiscardPending([profile.id]))) return;
                 await ConnectionService.disconnect(profile.id);
               } else {
                 await ConnectionService.connect(profile.id);
@@ -807,6 +821,12 @@ function ProfileTree({
             )}
           </span>
           <span>{profile.name}</span>
+          {hasPendingTransaction ? (
+            <span
+              className="connections-explorer__pending-dot"
+              title={t("app.transaction.pendingTooltip").replace("{name}", profile.name)}
+            />
+          ) : null}
         </button>
         <div className="connections-explorer__row-actions">
           <button
@@ -826,6 +846,7 @@ function ProfileTree({
               disabled={busy}
               onClick={() =>
                 void run(async () => {
+                  if (!(await confirmDiscardPending([profile.id]))) return;
                   await ConnectionService.disconnect(profile.id);
                 })
               }
@@ -916,6 +937,7 @@ function ProfileTree({
                   danger: true,
                 });
                 if (!confirmed) return;
+                if (!(await confirmDiscardPending([profile.id]))) return;
                 await ConnectionService.deleteProfile(profile.id);
               })
             }
@@ -928,7 +950,7 @@ function ProfileTree({
       {profileMenu ? (
         <ContextMenu
           anchor={{ top: profileMenu.y, left: profileMenu.x }}
-          items={buildProfileMenuItems({ isConnected, hasConnectedProfiles })}
+          items={buildProfileMenuItems({ isConnected, hasConnectedProfiles, hasPendingTransaction })}
           onClose={() => setProfileMenu(null)}
           onSelect={(item) => {
             setProfileMenu(null);
@@ -1412,6 +1434,7 @@ function ConnectionsExplorer() {
   const connection = useConnectionState();
   const configuration = useConfiguration();
   const readOnly = configuration["database.readOnly"];
+  const pendingConnectionIds = usePendingConnectionIds();
   const [filter, setFilter] = useState("");
   const [selectedKey, setSelectedKey] = useState<SelectedObjectKey | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -1688,6 +1711,7 @@ function ConnectionsExplorer() {
               isActive={connection.activeProfileId === profile.id}
               isConnected={connection.connectedProfileIds.includes(profile.id)}
               isConnecting={connection.connectingProfileIds.includes(profile.id)}
+              hasPendingTransaction={pendingConnectionIds.includes(profile.id)}
               hasConnectedProfiles={connection.connectedProfileIds.length > 0}
               filter={filter}
               selectedKey={selectedKey}

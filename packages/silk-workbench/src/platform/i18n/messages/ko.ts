@@ -650,6 +650,10 @@ export const koMessages = {
     },
     transaction: {
       pendingLabel: "커밋 대기 중",
+      pendingNamedLabel: "{name} 커밋 대기 중",
+      discardTitle: "커밋하지 않은 변경",
+      discardMessage: "{names}에 커밋하지 않은 변경이 있습니다. 계속하면 롤백됩니다.",
+      discardProceed: "롤백하고 계속",
       pendingTooltip: "{name}에 커밋되지 않은 변경사항이 있습니다 — 클릭해서 커밋 또는 롤백",
       commit: "커밋",
       commitTitle: "{name} 커밋",

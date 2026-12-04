@@ -652,6 +652,10 @@ export const enMessages = {
     },
     transaction: {
       pendingLabel: "Uncommitted",
+      pendingNamedLabel: "{name}: commit pending",
+      discardTitle: "Uncommitted changes",
+      discardMessage: "{names} has uncommitted changes. Continuing rolls them back.",
+      discardProceed: "Roll back and continue",
       pendingTooltip: "{name} has uncommitted changes — click to commit or roll back",
       commit: "Commit",
       commitTitle: "Commit {name}",

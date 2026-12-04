@@ -478,11 +478,26 @@ public final class Main {
       if (conn != null) {
         try {
           if (!conn.isClosed()) {
+            rollbackBeforeClose(conn);
             conn.close();
           }
         } catch (SQLException ignored) {
         }
       }
+    }
+  }
+
+  /**
+   * Closing a session must never commit: Oracle's driver commits an open transaction on
+   * {@code close()}, unlike the others. A dead connection is skipped (the server rolls it back)
+   * so that cleanup does not wait on its socket.
+   */
+  private static void rollbackBeforeClose(Connection conn) {
+    try {
+      if (!conn.getAutoCommit() && conn.isValid(2)) {
+        conn.rollback();
+      }
+    } catch (SQLException ignored) {
     }
   }
 
