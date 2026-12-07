@@ -104,6 +104,17 @@ class ConnectionTreeServiceImpl {
     this.fireDidChange();
   }
 
+  /**
+   * The database an object lives in. An object in the session's current database carries no
+   * catalog name (see `ObjectEditorRef.catalogName`), so fall back to the current one.
+   */
+  private resolveCatalog(profileId: string, catalogName?: string): string | undefined {
+    if (catalogName) return catalogName;
+    const cache = this.caches.get(profileId);
+    if (!cache || cache.catalogs.length === 0) return undefined;
+    return cache.currentCatalog?.trim() || undefined;
+  }
+
   getCache(profileId: string): ProfileTreeCache {
     return (
       this.caches.get(profileId) ?? {
@@ -207,6 +218,7 @@ class ConnectionTreeServiceImpl {
     schemaName: string,
     catalogName?: string,
   ): void {
+    catalogName = this.resolveCatalog(profileId, catalogName);
     invalidateObjectPreviewCache(profileId, schemaName);
     this.invalidateSearchSchema(profileId, schemaName, catalogName);
 
@@ -278,7 +290,19 @@ class ConnectionTreeServiceImpl {
     catalogName?: string,
   ): Promise<void> {
     this.invalidateSchema(profileId, schemaName, catalogName);
+    // A schema the tree never loaded has nothing cached to bring up to date.
+    if (!this.hasSchemaNode(profileId, schemaName, catalogName)) return;
     await this.loadSchemaObjects(profileId, schemaName, true, catalogName);
+  }
+
+  private hasSchemaNode(profileId: string, schemaName: string, catalogName?: string): boolean {
+    const cache = this.getCache(profileId);
+    const name = schemaName.toLowerCase();
+    const catalog = this.resolveCatalog(profileId, catalogName)?.toLowerCase();
+    const schemas = cache.catalogs.length > 0
+      ? cache.catalogs.find((item) => item.name.toLowerCase() === catalog)?.schemas ?? []
+      : cache.schemas;
+    return schemas.some((schema) => schema.name.toLowerCase() === name);
   }
 
   /** Load top-level schemas, or catalogs when the dialect uses a Databases level. */
@@ -465,6 +489,7 @@ class ConnectionTreeServiceImpl {
       throw new Error("Connect this profile before loading database objects.");
     }
 
+    catalogName = this.resolveCatalog(profileId, catalogName);
     if (force) this.invalidateSearchSchema(profileId, schemaName, catalogName);
 
     const cache = this.getCache(profileId);
