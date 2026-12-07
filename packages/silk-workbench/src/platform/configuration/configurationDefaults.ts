@@ -41,6 +41,8 @@ export type WorkbenchConfiguration = {
    */
   "queryResult.pagingMode": QueryResultPagingMode;
   "queryResult.filterEnabled": boolean;
+  /** Animate columns sliding when pinning/unpinning them. */
+  "queryResult.pinAnimation": boolean;
   "database.queryTimeoutSec": number;
   "database.autoCommit": boolean;
   "database.importSqlPreviewMaxRows": number;
@@ -99,6 +101,7 @@ export const CONFIGURATION_DEFAULTS: WorkbenchConfiguration = {
   "queryResult.maxRows": 200,
   "queryResult.pagingMode": "scroll",
   "queryResult.filterEnabled": true,
+  "queryResult.pinAnimation": true,
   "database.queryTimeoutSec": 30,
   "database.autoCommit": false,
   "database.importSqlPreviewMaxRows": 100,

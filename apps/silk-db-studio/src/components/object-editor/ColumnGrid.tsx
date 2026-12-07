@@ -1,10 +1,12 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { AllCommunityModule, ModuleRegistry, themeQuartz, type ColDef, type GridApi, type IRowNode, type CellContextMenuEvent, type CellMouseDownEvent, type CellMouseOverEvent, type CellDoubleClickedEvent, type NavigateToNextCellParams } from "ag-grid-community";
+import { AllCommunityModule, ModuleRegistry, themeQuartz, type ColDef, type ApplyColumnStateParams, type GridApi, type IRowNode, type CellContextMenuEvent, type CellMouseDownEvent, type CellMouseOverEvent, type CellDoubleClickedEvent, type NavigateToNextCellParams } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { isTauri } from "@tauri-apps/api/core";
 import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
+import { applyPinState } from "../../services/query/gridPinAnimation";
+import { syncPinnedMarkerTitle } from "../../services/query/pinnedMarkerTooltip";
 import { useConfiguration } from "@silk-studio/workbench/platform/configuration/useConfiguration.ts";
 import { useI18n } from "@silk-studio/workbench/platform/i18n/useI18n.ts";
 import { AppNotificationService } from "@silk-studio/workbench/services/notifications/appNotificationService.ts";
@@ -78,7 +80,7 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
   const [exportMenu, setExportMenu] = useState<{ top: number; left: number } | null>(null);
   const [cellMenu, setCellMenu] = useState<{ top: number; left: number } | null>(null);
   const [headerMenu, setHeaderMenu] = useState<{
-    top: number; left: number; colId: string; pinned: boolean; sorted: boolean;
+    top: number; left: number; colId: string; pinned: boolean; sorted: boolean; anyPinned: boolean;
   } | null>(null);
   const apiRef = useRef<GridApi<Row> | null>(null);
   const columnsRef = useRef(columns);
@@ -103,10 +105,12 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
 
   const colorTheme = resolveEffectiveColorTheme(configuration["workbench.colorTheme"]);
   const palette = colorTheme === "light"
-    ? { background: "#fafafd", foreground: "#202020", header: "#eaeaea", odd: "#f5f5f7", hover: "rgba(0,0,0,.06)", border: "#f0f1f2", input: "#fff", inputBorder: "#d8d8d8", selected: "rgba(0,105,204,.15)" }
+    ? { background: "#fafafd", foreground: "#202020", header: "#fafafd", odd: "#f5f5f7", hover: "rgba(0,0,0,.06)", border: "#f0f1f2", input: "#fff", inputBorder: "#e8e8ec", selected: "rgba(0,105,204,.15)" }
     : { background: "#191a1b", foreground: "#bfbfbf", header: "#202122", odd: "#1e1f20", hover: "#242526", border: "#2a2b2c", input: "#121314", inputBorder: "#333536", selected: "rgba(57,148,188,.22)" };
   const rowHeight = configuration["queryResult.rowHeight"];
   const fontSize = configuration["queryResult.fontSize"];
+  const pinAnimation = configuration["queryResult.pinAnimation"];
+  const applyPin = (api: GridApi, params: ApplyColumnStateParams) => applyPinState(api, params, pinAnimation);
   const theme = useMemo(() => themeQuartz.withParams({
     backgroundColor: palette.background, dataBackgroundColor: palette.background,
     foregroundColor: palette.foreground, borderColor: palette.border,
@@ -380,6 +384,7 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
     setHeaderMenu({
       top: event.clientY, left: event.clientX, colId,
       pinned: state?.pinned === "left", sorted: state?.sort != null,
+      anyPinned: apiRef.current?.getColumnState().some((column) => column.colId !== "__row_number" && column.pinned === "left") ?? false,
     });
   };
   const headerMenuItems = (menu: NonNullable<typeof headerMenu>): ContextMenuItem[] => [
@@ -389,6 +394,8 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
     { id: "autoSizeColumn", label: t("app.query.autoSizeColumn"), enabled: true, separator: true },
     { id: "autoSizeAllColumns", label: t("app.query.autoSizeAllColumns"), enabled: true },
     { id: menu.pinned ? "unpinColumn" : "pinColumnLeft", label: t(menu.pinned ? "app.query.unpinColumn" : "app.query.pinColumnLeft"), enabled: true },
+    { id: "pinColumnsUpTo", label: t("app.query.pinColumnsUpTo"), enabled: true },
+    { id: "unpinAllColumns", label: t("app.query.unpinAllColumns"), enabled: menu.anyPinned },
     { id: "hideColumn", label: t("app.query.hideColumn"), enabled: true },
     { id: "resetColumnLayout", label: t("app.query.resetLayout"), enabled: true, separator: true },
   ];
@@ -403,8 +410,20 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
       case "clearSort": api.applyColumnState({ state: [{ colId, sort: null }] }); return;
       case "autoSizeColumn": autoSize([colId]); return;
       case "autoSizeAllColumns": autoSize(); return;
-      case "pinColumnLeft": api.applyColumnState({ state: [{ colId, pinned: "left" }] }); return;
-      case "unpinColumn": api.applyColumnState({ state: [{ colId, pinned: null }] }); return;
+      case "pinColumnLeft": applyPin(api, { state: [{ colId, pinned: "left" }] }); return;
+      case "unpinColumn": applyPin(api, { state: [{ colId, pinned: null }] }); return;
+      case "pinColumnsUpTo": {
+        // Pins this column and everything left of it; their order on screen does not change.
+        const ids = api.getAllDisplayedColumns().map((column) => column.getColId()).filter((id) => id !== "__row_number");
+        applyPin(api, { state: ids.slice(0, ids.indexOf(colId) + 1).map((id) => ({ colId: id, pinned: "left" as const })) });
+        return;
+      }
+      case "unpinAllColumns":
+        applyPin(api, {
+          state: api.getColumnState().filter((column) => column.colId !== "__row_number" && column.pinned === "left")
+            .map((column) => ({ colId: column.colId, pinned: null })),
+        });
+        return;
       case "hideColumn": api.setColumnsVisible([colId], false); return;
       case "resetColumnLayout": resetLayout(); return;
     }
@@ -447,7 +466,7 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
       <button title={t("app.query.saveLayoutTitle")} aria-label={t("app.query.saveLayout")} disabled={!layoutDirty} onClick={saveLayout}><Codicon name="bookmark" /></button>
       <button title={t("app.query.resetLayoutTitle")} aria-label={t("app.query.resetLayout")} disabled={!hasLayout && !layoutDirty} onClick={resetLayout}><Codicon name="layout" /></button>
     </div></div>
-    <div className="column-grid__body" onContextMenuCapture={onHeaderContextMenu} onKeyDownCapture={(event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" && !(event.target instanceof HTMLInputElement)) { event.preventDefault(); runAction(copy("selection"), t("app.query.copyFailed")); } }}>
+    <div className="column-grid__body" onMouseOver={(event) => syncPinnedMarkerTitle(event, t("app.query.pinnedColumnsTooltip"))} onContextMenuCapture={onHeaderContextMenu} onKeyDownCapture={(event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" && !(event.target instanceof HTMLInputElement)) { event.preventDefault(); runAction(copy("selection"), t("app.query.copyFailed")); } }}>
       <AgGridReact<Row> theme={theme} rowData={rows} columnDefs={defs} getRowId={(params) => params.data.rowId}
         defaultColDef={DEFAULT_COL_DEF}
         rowSelection={ROW_SELECTION}

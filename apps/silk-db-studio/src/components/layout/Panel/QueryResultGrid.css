@@ -338,3 +338,56 @@
   scrollbar-width: thin;
   scrollbar-color: var(--color-scrollbar-slider) transparent;
 }
+
+/* Pinned columns: one pin icon at the right end of the last pinned header, and a faint solid divider
+   after the last pinned data column. The divider is drawn once per pinned section (a whole row tall)
+   rather than on each cell, so it is not broken up by row gaps. The row-number column is always
+   pinned and is left out. */
+.query-result-grid .ag-header-cell.ag-header-cell-last-left-pinned:not(.ag-floating-filter):not([col-id="__rowNum"])::after {
+  content: "\1F4CC";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  line-height: 1;
+  font-size: 11px;
+  filter: grayscale(1) brightness(1.9);
+  opacity: 1;
+  pointer-events: none;
+}
+
+/* Light theme: darken the grey pin so it stays readable on the pale header. */
+:root[data-color-theme="light"] .query-result-grid .ag-header-cell.ag-header-cell-last-left-pinned:not(.ag-floating-filter):not([col-id="__rowNum"])::after {
+  filter: grayscale(1) brightness(0.55);
+  opacity: 0.85;
+}
+
+.query-result-grid .ag-grid-pinned-left-cells:has(.ag-cell-last-left-pinned:not([col-id="__rowNum"])),
+.query-result-grid .ag-grid-pinned-left-cells:has(.ag-header-cell-last-left-pinned:not([col-id="__rowNum"])) {
+  --pinned-divider: color-mix(in srgb, var(--color-foreground) 14%, transparent);
+}
+
+.query-result-grid .ag-grid-pinned-left-cells:has(.ag-cell-last-left-pinned:not([col-id="__rowNum"]))::after,
+.query-result-grid .ag-grid-pinned-left-cells:has(.ag-header-cell-last-left-pinned:not([col-id="__rowNum"]))::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--pinned-divider);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Light theme filter row: same background as the title row; the icon button blends in like on dark. */
+:root[data-color-theme="light"] .query-result-grid .ag-header-row-filter {
+  --ag-icon-button-background-color: transparent;
+}
+
+/* Light theme: fainter pinned-area divider. */
+:root[data-color-theme="light"] .query-result-grid .ag-grid-pinned-left-cells {
+  --pinned-divider: color-mix(in srgb, var(--color-foreground) 8%, transparent);
+}

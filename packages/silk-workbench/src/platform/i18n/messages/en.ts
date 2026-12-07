@@ -159,6 +159,8 @@ export const enMessages = {
       nullDisplayDescription: "String used to show NULL values in the result grid.",
       columnFilters: "Column Filters",
       columnFiltersHint: "Enable column filters in the result grid by default.",
+      pinAnimation: "Column Pin Animation",
+      pinAnimationHint: "Animate columns moving when pinning or unpinning them.",
     },
     experimental: {
       title: "Experimental",
@@ -1125,6 +1127,9 @@ export const enMessages = {
       autoSizeAllColumns: "Auto-size All Columns",
       hideColumn: "Hide Column",
       pinColumnLeft: "Pin Column Left",
+      pinColumnsUpTo: "Pin Columns Up to Here",
+      unpinAllColumns: "Unpin All Columns",
+      pinnedColumnsTooltip: "Pinned columns (frozen up to here)",
       unpinColumn: "Unpin Column",
       resetLayout: "Reset Column Layout",
       saveLayout: "Save Column Layout",

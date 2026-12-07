@@ -183,6 +183,10 @@ class ConfigurationServiceImpl {
       values["queryResult.filterEnabled"] =
         CONFIGURATION_DEFAULTS["queryResult.filterEnabled"];
     }
+    if (typeof values["queryResult.pinAnimation"] !== "boolean") {
+      values["queryResult.pinAnimation"] =
+        CONFIGURATION_DEFAULTS["queryResult.pinAnimation"];
+    }
     values["database.queryTimeoutSec"] = clampNumber(
       values["database.queryTimeoutSec"],
       0,

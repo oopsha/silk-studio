@@ -156,6 +156,8 @@ export const koMessages = {
       nullDisplayDescription: "NULL 값을 결과 그리드에 표시할 문자열입니다.",
       columnFilters: "컬럼 필터",
       columnFiltersHint: "결과 그리드 컬럼 필터를 기본으로 사용합니다.",
+      pinAnimation: "열 고정 애니메이션",
+      pinAnimationHint: "열을 고정하거나 해제할 때 이동 애니메이션을 표시합니다.",
     },
     experimental: {
       title: "실험실",
@@ -1121,6 +1123,9 @@ export const koMessages = {
       autoSizeAllColumns: "열 전체 너비 자동 맞춤",
       hideColumn: "열 숨기기",
       pinColumnLeft: "열 왼쪽 고정",
+      pinColumnsUpTo: "여기까지 열 고정",
+      unpinAllColumns: "모든 열 고정 해제",
+      pinnedColumnsTooltip: "고정된 열 (여기까지 고정됨)",
       unpinColumn: "열 고정 해제",
       resetLayout: "열 레이아웃 초기화",
       saveLayout: "열 레이아웃 저장",
