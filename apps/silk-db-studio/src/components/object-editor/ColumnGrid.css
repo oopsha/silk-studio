@@ -9,6 +9,8 @@
 .column-grid__body .ag-root-wrapper { border: 0; border-radius: 0; }
 .column-grid .ag-cell.column-grid__cell--selected { background: rgba(57, 148, 188, .22) !important; }
 :root[data-color-theme="light"] .column-grid .ag-cell.column-grid__cell--selected { background: rgba(0, 105, 204, .15) !important; }
+/* The picker fits the column instead of keeping its standalone minimum width. */
+.column-grid .column-type-combobox { min-width: 0; }
 .column-grid .ag-row:has(.column-type-combobox:focus-within),
 .column-grid .ag-cell:has(.column-type-combobox:focus-within) { overflow: visible; z-index: 20; }
 

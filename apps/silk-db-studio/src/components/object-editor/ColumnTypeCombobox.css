@@ -9,6 +9,8 @@
   top: calc(100% + 2px);
   left: 0;
   right: 0;
+  /* Narrow columns still show a long type name in full. */
+  min-width: max-content;
   max-height: 14rem;
   overflow: auto;
   border: 1px solid var(--color-border);
