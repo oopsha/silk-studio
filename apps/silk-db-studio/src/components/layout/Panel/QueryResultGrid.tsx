@@ -14,6 +14,7 @@ import {
   type CellEditRequestEvent,
   type ColDef,
   type FirstDataRenderedEvent,
+  type ApplyColumnStateParams,
   type GridApi,
   type GridReadyEvent,
   type NavigateToNextCellParams,
@@ -68,6 +69,8 @@ import { parseImportFile, type ImportTarget } from "../../../services/query/file
 import { bridgeListColumns } from "../../../services/connection/connectionBridge";
 import { ConnectionService } from "../../../services/connection/connectionService";
 import { QueryExecutionService } from "../../../services/query/queryExecutionService";
+import { syncPinnedMarkerTitle } from "../../../services/query/pinnedMarkerTooltip";
+import { applyPinState } from "../../../services/query/gridPinAnimation";
 import "./QueryResultGrid.css";
 import "./QueryResultUpdateDialog.css";
 
@@ -178,13 +181,14 @@ const GRID_THEME_PALETTES: Record<
   // VS Code 2026-light.json — list/editor colors.
   light: {
     backgroundColor: "#fafafd",
-    headerBackgroundColor: "#eaeaea",
+    // Same as the column-title row (--color-menu-background) so the filter row does not read as a darker band.
+    headerBackgroundColor: "#fafafd",
     oddRowBackgroundColor: "#f5f5f7",
     rowHoverColor: "rgba(0, 0, 0, 0.06)",
     borderColor: "#f0f1f2",
     inputBackgroundColor: "#ffffff",
     foregroundColor: "#202020",
-    inputBorderColor: "#d8d8d8",
+    inputBorderColor: "#e8e8ec",
     selectedRowBackgroundColor: "rgba(0, 105, 204, 0.15)",
   },
 };
@@ -230,6 +234,8 @@ function QueryResultGrid({
   const filterEnabled = configuration["queryResult.filterEnabled"];
   const rowHeight = configuration["queryResult.rowHeight"];
   const fontSize = configuration["queryResult.fontSize"];
+  const pinAnimation = configuration["queryResult.pinAnimation"];
+  const applyPin = (api: GridApi, params: ApplyColumnStateParams) => applyPinState(api, params, pinAnimation);
   const colorTheme = resolveEffectiveColorTheme(configuration["workbench.colorTheme"]);
   const maxRows = configuration["queryResult.maxRows"];
   const truncated = isResultTruncated(result, maxRows);
@@ -1692,6 +1698,9 @@ function QueryResultGrid({
       ?.getColumnState()
       .find((column) => column.colId === contextMenu.columnId);
     const isPinned = state?.pinned === "left";
+    const anyPinned = apiRef.current?.getColumnState().some(
+      (column) => column.colId !== QUERY_RESULT_ROW_NUMBER_COL_ID && column.pinned === "left",
+    ) ?? false;
     return [
       { id: "sortAsc", label: t("app.query.sortAscending"), enabled: true },
       { id: "sortDesc", label: t("app.query.sortDescending"), enabled: true },
@@ -1718,6 +1727,8 @@ function QueryResultGrid({
         ),
         enabled: true,
       },
+      { id: "pinColumnsUpTo", label: t("app.query.pinColumnsUpTo"), enabled: true },
+      { id: "unpinAllColumns", label: t("app.query.unpinAllColumns"), enabled: anyPinned },
       {
         id: "hideColumn",
         label: t("app.query.hideColumn"),
@@ -1849,10 +1860,25 @@ function QueryResultGrid({
         gridController.autoSizeAllColumns(gridRootRef.current);
         return;
       case "pinColumnLeft":
-        api.applyColumnState({ state: [{ colId: columnId, pinned: "left" }] });
+        applyPin(api, { state: [{ colId: columnId, pinned: "left" }] });
         return;
       case "unpinColumn":
-        api.applyColumnState({ state: [{ colId: columnId, pinned: null }] });
+        applyPin(api, { state: [{ colId: columnId, pinned: null }] });
+        return;
+      case "pinColumnsUpTo": {
+        // Pins this column and everything left of it; their order on screen does not change.
+        const ids = api.getAllDisplayedColumns().map((column) => column.getColId())
+          .filter((id) => id !== QUERY_RESULT_ROW_NUMBER_COL_ID);
+        const upTo = ids.slice(0, ids.indexOf(columnId) + 1);
+        applyPin(api, { state: upTo.map((colId) => ({ colId, pinned: "left" as const })) });
+        return;
+      }
+      case "unpinAllColumns":
+        applyPin(api, {
+          state: api.getColumnState()
+            .filter((column) => column.colId !== QUERY_RESULT_ROW_NUMBER_COL_ID && column.pinned === "left")
+            .map((column) => ({ colId: column.colId, pinned: null })),
+        });
         return;
       case "hideColumn":
         api.setColumnsVisible([columnId], false);
@@ -2371,6 +2397,7 @@ function QueryResultGrid({
       <div
         className="query-result-grid__body"
         onPasteCapture={handlePasteGridData}
+        onMouseOver={(event) => syncPinnedMarkerTitle(event, t("app.query.pinnedColumnsTooltip"))}
         // Already at the bottom, a wheel-down scrolls nothing, so no scroll event fires (e.g.
         // right after cancelling a load). Treat the wheel itself as "load more".
         onWheel={(event) => {

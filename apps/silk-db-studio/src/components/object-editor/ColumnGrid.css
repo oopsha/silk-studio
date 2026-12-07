@@ -40,3 +40,62 @@
 :root[data-color-theme="light"] .column-grid .ag-cell.column-grid__cell--deleted { text-decoration-color: #b3261e; }
 .column-grid__status { display: inline-flex; flex-wrap: wrap; align-items: center; min-width: 0; }
 .column-grid__status .query-result-grid__badge { margin-left: 8px; }
+
+/* Pinned columns: one pin icon at the right end of the last pinned header, and a faint solid divider
+   after the last pinned data column. The divider is drawn once per pinned section (a whole row tall)
+   rather than on each cell, so it is not broken up by row gaps. The row-number column is always
+   pinned and is left out. */
+.column-grid .ag-header-cell.ag-header-cell-last-left-pinned:not(.ag-floating-filter):not([col-id="__row_number"])::after {
+  content: "\1F4CC";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  line-height: 1;
+  font-size: 11px;
+  filter: grayscale(1) brightness(1.9);
+  opacity: 1;
+  pointer-events: none;
+}
+
+/* Light theme: darken the grey pin so it stays readable on the pale header. */
+:root[data-color-theme="light"] .column-grid .ag-header-cell.ag-header-cell-last-left-pinned:not(.ag-floating-filter):not([col-id="__row_number"])::after {
+  filter: grayscale(1) brightness(0.55);
+  opacity: 0.85;
+}
+
+.column-grid .ag-grid-pinned-left-cells:has(.ag-cell-last-left-pinned:not([col-id="__row_number"])),
+.column-grid .ag-grid-pinned-left-cells:has(.ag-header-cell-last-left-pinned:not([col-id="__row_number"])) {
+  --pinned-divider: color-mix(in srgb, var(--color-foreground) 14%, transparent);
+}
+
+.column-grid .ag-grid-pinned-left-cells:has(.ag-cell-last-left-pinned:not([col-id="__row_number"]))::after,
+.column-grid .ag-grid-pinned-left-cells:has(.ag-header-cell-last-left-pinned:not([col-id="__row_number"]))::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--pinned-divider);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* The columns can be narrower than the grid. AG Grid fills the rest of each header row with the
+   header colour (`.ag-header-row::after`), which then runs on far past the last column while the
+   data rows end with it. Leave that filler unpainted so the header ends with the last column. */
+.column-grid .ag-header-row::after {
+  background-color: transparent;
+}
+
+/* Light theme: filter-row icon blends into the row, fainter pinned divider (matches the query result grid). */
+:root[data-color-theme="light"] .column-grid .ag-header-row-filter {
+  --ag-icon-button-background-color: transparent;
+}
+
+:root[data-color-theme="light"] .column-grid .ag-grid-pinned-left-cells {
+  --pinned-divider: color-mix(in srgb, var(--color-foreground) 8%, transparent);
+}

@@ -632,6 +632,21 @@ function QueryResultSettings() {
           <span>{t("settings.queryResult.columnFiltersHint")}</span>
         </label>
       </SettingRow>
+      <SettingRow title={t("settings.queryResult.pinAnimation")}>
+        <label className="settings-checkbox">
+          <input
+            type="checkbox"
+            checked={configuration["queryResult.pinAnimation"]}
+            onChange={(event) =>
+              ConfigurationService.updateValue(
+                "queryResult.pinAnimation",
+                event.target.checked,
+              )
+            }
+          />
+          <span>{t("settings.queryResult.pinAnimationHint")}</span>
+        </label>
+      </SettingRow>
     </section>
   );
 }
