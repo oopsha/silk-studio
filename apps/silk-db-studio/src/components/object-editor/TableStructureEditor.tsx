@@ -64,7 +64,7 @@ function TableStructureEditor({ state }: Props) {
     { field: "name", title: t("app.columns.name"), width: 190, value: (row) => row.name, edit: editText("name") },
     { field: "pk", title: t("app.columns.primaryKeyOrder"), width: 90, numeric: true,
       value: (row) => String(state.primaryKeyOrders.get(row.name.toLowerCase()) ?? "") },
-    { field: "typeName", title: t("app.columns.type"), width: 180, value: (row) => row.typeName,
+    { field: "typeName", title: t("app.columns.type"), width: 130, value: (row) => row.typeName,
       edit: {
         enabled: (row) => canEdit(row) && !(isSqlite && row.origin !== null),
         value: (row) => row.typeName,

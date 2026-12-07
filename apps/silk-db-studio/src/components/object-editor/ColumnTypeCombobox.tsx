@@ -62,7 +62,12 @@ function ColumnTypeCombobox({ driverId, value, disabled, autoFocus, placeholder,
         }}
       />
       {open && !disabled ? (
-        <div className="column-type-combobox__menu" role="listbox">
+        <div
+          className="column-type-combobox__menu"
+          role="listbox"
+          // Grabbing the scrollbar would move focus off the input, whose blur closes the list.
+          onMouseDown={(event) => event.preventDefault()}
+        >
           {filtered.length > 0 ? filtered.map((option, index) => (
             <button key={option} type="button" role="option" aria-selected={option === value} className={`column-type-combobox__option${index === activeIndex ? " column-type-combobox__option--active" : ""}`} onMouseDown={(event) => { event.preventDefault(); select(option); }}>
               {option}

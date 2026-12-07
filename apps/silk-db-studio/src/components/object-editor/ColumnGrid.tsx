@@ -42,6 +42,17 @@ export type ColumnGridColumn<Row extends ColumnGridRow> = {
 /** An unsaved state of a row, drawn the same way as in the query result grid. */
 export type ColumnGridRowStatus = "new" | "dirty" | "deleted";
 
+// Module-level on purpose: AG Grid compares options by reference, and a new object on every
+// render makes it rebuild the columns, resetting any width the user dragged.
+const DEFAULT_COL_DEF: ColDef = {
+  sortable: true, filter: "agTextColumnFilter", floatingFilter: true,
+  filterParams: { buttons: ["reset"], debounceMs: 0 }, resizable: true, suppressHeaderMenuButton: true,
+};
+const ROW_SELECTION = { mode: "multiRow", checkboxes: false, headerCheckbox: false, enableClickSelection: false } as const;
+
+/** Widest an automatic fit may make a column; a long comment would otherwise fill the screen. */
+const MAX_AUTO_WIDTH = 480;
+
 type Selection = { anchorRow: number; focusRow: number; anchorColumn: number; focusColumn: number };
 
 type Props<Row extends ColumnGridRow> = {
@@ -66,6 +77,9 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [exportMenu, setExportMenu] = useState<{ top: number; left: number } | null>(null);
   const [cellMenu, setCellMenu] = useState<{ top: number; left: number } | null>(null);
+  const [headerMenu, setHeaderMenu] = useState<{
+    top: number; left: number; colId: string; pinned: boolean; sorted: boolean;
+  } | null>(null);
   const apiRef = useRef<GridApi<Row> | null>(null);
   const columnsRef = useRef(columns);
   columnsRef.current = columns;
@@ -348,6 +362,53 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
   // The definitions stay stable while row values change, preserving focus in editable cells.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   ], [columnSignature]);
+  /** Fits columns to their content (all of them when `colIds` is omitted). */
+  const autoSize = (colIds?: string[]) => {
+    const api = apiRef.current;
+    if (!api) return;
+    const ids = colIds ?? fields;
+    applyingLayoutRef.current = true;
+    api.autoSizeColumns({ colIds: ids, columnLimits: ids.map((colId) => ({ colId, minWidth: 60, maxWidth: MAX_AUTO_WIDTH })) });
+    window.setTimeout(() => { applyingLayoutRef.current = false; }, 150);
+  };
+  const onHeaderContextMenu = (event: React.MouseEvent) => {
+    const header = event.target instanceof Element ? event.target.closest(".ag-header-cell") : null;
+    const colId = header?.getAttribute("col-id") ?? "";
+    if (!header || !fields.includes(colId)) return;
+    event.preventDefault();
+    const state = apiRef.current?.getColumnState().find((column) => column.colId === colId);
+    setHeaderMenu({
+      top: event.clientY, left: event.clientX, colId,
+      pinned: state?.pinned === "left", sorted: state?.sort != null,
+    });
+  };
+  const headerMenuItems = (menu: NonNullable<typeof headerMenu>): ContextMenuItem[] => [
+    { id: "sortAsc", label: t("app.query.sortAscending"), enabled: true },
+    { id: "sortDesc", label: t("app.query.sortDescending"), enabled: true },
+    { id: "clearSort", label: t("app.query.clearSort"), enabled: menu.sorted },
+    { id: "autoSizeColumn", label: t("app.query.autoSizeColumn"), enabled: true, separator: true },
+    { id: "autoSizeAllColumns", label: t("app.query.autoSizeAllColumns"), enabled: true },
+    { id: menu.pinned ? "unpinColumn" : "pinColumnLeft", label: t(menu.pinned ? "app.query.unpinColumn" : "app.query.pinColumnLeft"), enabled: true },
+    { id: "hideColumn", label: t("app.query.hideColumn"), enabled: true },
+    { id: "resetColumnLayout", label: t("app.query.resetLayout"), enabled: true, separator: true },
+  ];
+  const onHeaderMenuSelect = (itemId: string, colId: string) => {
+    const api = apiRef.current;
+    if (!api) return;
+    switch (itemId) {
+      case "sortAsc":
+      case "sortDesc":
+        api.applyColumnState({ state: [{ colId, sort: itemId === "sortAsc" ? "asc" : "desc" }], defaultState: { sort: null } });
+        return;
+      case "clearSort": api.applyColumnState({ state: [{ colId, sort: null }] }); return;
+      case "autoSizeColumn": autoSize([colId]); return;
+      case "autoSizeAllColumns": autoSize(); return;
+      case "pinColumnLeft": api.applyColumnState({ state: [{ colId, pinned: "left" }] }); return;
+      case "unpinColumn": api.applyColumnState({ state: [{ colId, pinned: null }] }); return;
+      case "hideColumn": api.setColumnsVisible([colId], false); return;
+      case "resetColumnLayout": resetLayout(); return;
+    }
+  };
   const saveLayout = () => {
     const state = apiRef.current?.getColumnState()
       .filter((column) => column.colId !== "__row_number")
@@ -386,10 +447,10 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
       <button title={t("app.query.saveLayoutTitle")} aria-label={t("app.query.saveLayout")} disabled={!layoutDirty} onClick={saveLayout}><Codicon name="bookmark" /></button>
       <button title={t("app.query.resetLayoutTitle")} aria-label={t("app.query.resetLayout")} disabled={!hasLayout && !layoutDirty} onClick={resetLayout}><Codicon name="layout" /></button>
     </div></div>
-    <div className="column-grid__body" onKeyDownCapture={(event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" && !(event.target instanceof HTMLInputElement)) { event.preventDefault(); runAction(copy("selection"), t("app.query.copyFailed")); } }}>
+    <div className="column-grid__body" onContextMenuCapture={onHeaderContextMenu} onKeyDownCapture={(event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" && !(event.target instanceof HTMLInputElement)) { event.preventDefault(); runAction(copy("selection"), t("app.query.copyFailed")); } }}>
       <AgGridReact<Row> theme={theme} rowData={rows} columnDefs={defs} getRowId={(params) => params.data.rowId}
-        defaultColDef={{ sortable: true, filter: "agTextColumnFilter", floatingFilter: true, filterParams: { buttons: ["reset"], debounceMs: 0 }, resizable: true, suppressHeaderMenuButton: true }}
-        rowSelection={{ mode: "multiRow", checkboxes: false, headerCheckbox: false, enableClickSelection: false }}
+        defaultColDef={DEFAULT_COL_DEF}
+        rowSelection={ROW_SELECTION}
         suppressFieldDotNotation animateRows={false} rowHeight={rowHeight} suppressColumnVirtualisation suppressClickEdit stopEditingWhenCellsLoseFocus
         onGridReady={(event) => { apiRef.current = event.api; const saved = localStorage.getItem(layoutKey); if (saved) { try { applyingLayoutRef.current = true; event.api.applyColumnState({ state: JSON.parse(saved), applyOrder: true }); setHasLayout(true); window.setTimeout(() => { applyingLayoutRef.current = false; }, 150); } catch { applyingLayoutRef.current = false; localStorage.removeItem(layoutKey); } } updateFlags(); }} onCellMouseDown={onMouseDown} onCellMouseOver={onMouseOver}
         onCellDoubleClicked={(event: CellDoubleClickedEvent<Row>) => {
@@ -406,6 +467,9 @@ export default function ColumnGrid<Row extends ColumnGridRow>({ rows, columns, f
         onColumnVisible={() => { if (!applyingLayoutRef.current) setLayoutDirty(true); }}
         onColumnPinned={() => { if (!applyingLayoutRef.current) setLayoutDirty(true); }} />
     </div>
+    {headerMenu ? <ContextMenu anchor={headerMenu} items={headerMenuItems(headerMenu)}
+      onClose={() => setHeaderMenu(null)}
+      onSelect={(item) => { const colId = headerMenu.colId; setHeaderMenu(null); onHeaderMenuSelect(item.id, colId); }} /> : null}
     {cellMenu ? <ContextMenu anchor={cellMenu} items={cellMenuItems} onClose={() => setCellMenu(null)}
       onSelect={(item) => { setCellMenu(null); onCellMenuSelect(item.id); }} /> : null}
     {exportMenu ? <ContextMenu anchor={exportMenu} items={exportMenuItems(t, true)}
