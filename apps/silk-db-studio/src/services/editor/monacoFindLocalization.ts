@@ -1,5 +1,6 @@
 import { I18nService } from "@silk-studio/workbench/platform/i18n/i18nService.ts";
 import { tKey } from "@silk-studio/workbench/platform/i18n/activeLocale.ts";
+import "./monacoHover.css";
 
 const localizedLabels = [
   ["Find / Replace", "settings.editor.findReplace.findReplace", "찾기 / 바꾸기"],

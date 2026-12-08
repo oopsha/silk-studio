@@ -4,6 +4,7 @@ import { ConfigurationService } from "../../platform/configuration/configuration
 import {
   CONFIGURATION_DEFAULTS,
   type AiProviderId,
+  type AutoFindInSelectionMode,
   type ColorThemeId,
   type LineNumbersMode,
   type WordWrapMode,
@@ -293,6 +294,25 @@ function EditorSettings() {
         >
           <option value="off">off</option>
           <option value="on">on</option>
+        </select>
+      </SettingRow>
+      <SettingRow
+        title={t("settings.editor.autoFindInSelection")}
+        description={t("settings.editor.autoFindInSelectionDescription")}
+      >
+        <select
+          className="settings-control"
+          value={configuration["editor.find.autoFindInSelection"]}
+          onChange={(event) =>
+            ConfigurationService.updateValue(
+              "editor.find.autoFindInSelection",
+              event.target.value as AutoFindInSelectionMode,
+            )
+          }
+        >
+          <option value="never">never</option>
+          <option value="always">always</option>
+          <option value="multiline">multiline</option>
         </select>
       </SettingRow>
     </section>

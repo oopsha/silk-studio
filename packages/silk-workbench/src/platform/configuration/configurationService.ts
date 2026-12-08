@@ -183,6 +183,10 @@ class ConfigurationServiceImpl {
       values["queryResult.filterEnabled"] =
         CONFIGURATION_DEFAULTS["queryResult.filterEnabled"];
     }
+    if (!["never", "always", "multiline"].includes(values["editor.find.autoFindInSelection"])) {
+      values["editor.find.autoFindInSelection"] =
+        CONFIGURATION_DEFAULTS["editor.find.autoFindInSelection"];
+    }
     if (typeof values["queryResult.pinAnimation"] !== "boolean") {
       values["queryResult.pinAnimation"] =
         CONFIGURATION_DEFAULTS["queryResult.pinAnimation"];
