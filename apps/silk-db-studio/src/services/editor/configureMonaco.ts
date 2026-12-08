@@ -1,5 +1,6 @@
 import { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
+import { ConfigurationService } from "@silk-studio/workbench/platform/configuration/configurationService.ts";
 // @ts-expect-error Monaco's internal configuration registry has no public declarations.
 import { Registry } from "monaco-editor/esm/vs/platform/registry/common/platform.js";
 // @ts-expect-error Monaco's internal configuration registry has no public declarations.
@@ -28,6 +29,21 @@ Registry.as(Extensions.Configuration).registerConfiguration({
   properties: {
     "workbench.hover.delay": { type: "number", default: 300, minimum: 0 },
   },
+});
+
+// `editor.find.autoFindInSelection` setting (VS Code's option of the same name, default "never"):
+// whether opening Find/Replace with a selection turns on "Find in Selection". Applied to every
+// editor when it is created and again whenever the setting changes.
+const findInSelectionOptions = () => ({
+  find: { autoFindInSelection: ConfigurationService.getValue("editor.find.autoFindInSelection") },
+});
+monaco.editor.onDidCreateEditor((editor) => editor.updateOptions(findInSelectionOptions()));
+let appliedAutoFindInSelection = ConfigurationService.getValue("editor.find.autoFindInSelection");
+ConfigurationService.onDidChange(() => {
+  const next = ConfigurationService.getValue("editor.find.autoFindInSelection");
+  if (next === appliedAutoFindInSelection) return;
+  appliedAutoFindInSelection = next;
+  for (const editor of monaco.editor.getEditors()) editor.updateOptions(findInSelectionOptions());
 });
 
 loader.config({ monaco });

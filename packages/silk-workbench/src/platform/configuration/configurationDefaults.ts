@@ -3,6 +3,8 @@ import { getEditorFontFamily } from "@silk-studio/ui/platform/fontDefaults.ts";
 export type { ColorThemeId };
 export type LineNumbersMode = "on" | "off" | "relative";
 export type WordWrapMode = "off" | "on";
+/** VS Code `editor.find.autoFindInSelection`. */
+export type AutoFindInSelectionMode = "never" | "always" | "multiline";
 export type AiProviderId = "gemini" | "openai" | "anthropic" | "custom";
 export type LocaleId = "en" | "ko";
 export type QueryResultPagingMode = "page" | "scroll";
@@ -31,6 +33,7 @@ export type WorkbenchConfiguration = {
   "editor.minimap.enabled": boolean;
   "editor.stickyScroll.enabled": boolean;
   "editor.wordWrap": WordWrapMode;
+  "editor.find.autoFindInSelection": AutoFindInSelectionMode;
   "queryResult.rowHeight": number;
   "queryResult.fontSize": number;
   "queryResult.nullDisplay": string;
@@ -95,6 +98,7 @@ export const CONFIGURATION_DEFAULTS: WorkbenchConfiguration = {
   "editor.minimap.enabled": true,
   "editor.stickyScroll.enabled": false,
   "editor.wordWrap": "off",
+  "editor.find.autoFindInSelection": "never",
   "queryResult.rowHeight": 26,
   "queryResult.fontSize": 12,
   "queryResult.nullDisplay": "NULL",

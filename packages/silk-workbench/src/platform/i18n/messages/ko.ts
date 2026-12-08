@@ -81,6 +81,9 @@ export const koMessages = {
       stickyScrollHint:
         "편집기 위쪽에서 스크롤하는 동안 중첩된 현재 범위를 표시합니다 (BEGIN, IF, …).",
       wordWrap: "자동 줄 바꿈",
+      autoFindInSelection: "선택 영역에서 자동 찾기",
+      autoFindInSelectionDescription:
+        "찾기/바꾸기를 열 때 '선택 영역에서 찾기'를 자동으로 켭니다. never: 끔, always: 선택 영역이 있으면 항상, multiline: 여러 줄 선택일 때만.",
       findReplace: {
         findReplace: "찾기 / 바꾸기",
         find: "찾기",

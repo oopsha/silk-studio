@@ -84,6 +84,9 @@ export const enMessages = {
       stickyScrollHint:
         "Shows the nested current scopes during the scroll at the top of the editor (BEGIN, IF, …).",
       wordWrap: "Word Wrap",
+      autoFindInSelection: "Auto Find in Selection",
+      autoFindInSelectionDescription:
+        "Turns on Find in Selection when opening Find/Replace. never: off, always: whenever text is selected, multiline: only for multi-line selections.",
       findReplace: {
         findReplace: "Find / Replace",
         find: "Find",
