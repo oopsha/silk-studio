@@ -74,7 +74,41 @@ export const EXPLORER_COMMANDS = {
   renameObject: "silk.explorer.renameObject",
   openSource: "silk.explorer.openSource",
   openPackageBody: "silk.explorer.openPackageBody",
+  recompileObject: "silk.explorer.recompileObject",
+  recompileInvalidObjects: "silk.explorer.recompileInvalidObjects",
 } as const;
+
+/** Payload of the "Invalid objects" node's commands (`recompileInvalidObjects`, refresh). */
+export type ExplorerInvalidObjectsRef = {
+  profileId: string;
+  schemaName: string;
+  catalogName?: string | null;
+  objects: MetadataObject[];
+};
+
+/** Context menu of the Oracle "Invalid objects" node. */
+export function buildInvalidObjectsGroupMenuItems(options: {
+  canMutate: boolean;
+  readOnly: boolean;
+  hasObjects: boolean;
+}): ExplorerMenuItem[] {
+  return [
+    {
+      id: "recompileInvalidObjects",
+      label: I18nService.t("app.explorer.recompileAll"),
+      commandId: EXPLORER_COMMANDS.recompileInvalidObjects,
+      enabled: options.canMutate && options.hasObjects,
+      stubMessage: options.readOnly ? I18nService.t("app.explorer.stubReadOnly") : undefined,
+    },
+    {
+      id: "refreshGroup",
+      label: I18nService.t("common.refresh"),
+      commandId: EXPLORER_COMMANDS.refreshSchema,
+      enabled: true,
+      separator: true,
+    },
+  ];
+}
 
 /**
  * Context menu shared by the Connections accordion header and the Explorer's
@@ -174,6 +208,8 @@ export function defaultObjectAction(
 export function buildObjectMenuItems(
   kind: MetadataObjectKind,
   options: ExplorerMenuOptions = {},
+  /** Oracle: the object is INVALID — adds "Recompile". */
+  invalid = false,
 ): ExplorerMenuItem[] {
   const isRelation = kind === "table" || kind === "view";
   // Procedures/functions/packages merged "편집"/"편집(바디)"/"DDL 보기" into a single
@@ -228,6 +264,16 @@ export function buildObjectMenuItems(
       commandId: EXPLORER_COMMANDS.copyName,
       enabled: true,
     },
+    ...(invalid
+      ? [{
+          id: "recompileObject",
+          label: t("app.explorer.recompile"),
+          commandId: EXPLORER_COMMANDS.recompileObject,
+          enabled: canMutate,
+          separator: true,
+          stubMessage: readOnly ? t("app.explorer.stubReadOnly") : undefined,
+        } satisfies ExplorerMenuItem]
+      : []),
     ...(kind === "table"
       ? [
           {

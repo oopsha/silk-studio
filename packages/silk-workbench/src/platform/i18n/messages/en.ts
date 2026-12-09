@@ -5,6 +5,7 @@ export type MessageTree = {
 export const enMessages = {
   common: {
     save: "Save",
+    ok: "OK",
     clear: "Clear",
     refresh: "Refresh",
     collapseAll: "Collapse All",
@@ -515,6 +516,7 @@ export const enMessages = {
       synonyms: "Synonyms",
       triggers: "Triggers",
       types: "Types",
+      invalidObjects: "Invalid Objects",
     },
     connection: {
       newTitle: "New Connection",
@@ -741,6 +743,28 @@ export const enMessages = {
       stubEditOracle:
         "Edit is available for Oracle procedures, functions, and packages.",
       stubReadOnly: "Read-only mode is enabled.",
+      recompile: "Recompile",
+      recompileAll: "Recompile All",
+      recompileSucceeded: "Recompiled {name}. It is now VALID.",
+      recompileResultTitle: "Recompile Result",
+      recompileDependentsInvalid: "These objects referencing it are still invalid:",
+      recompileMoreErrors: "… {count} more errors",
+      recompileStillInvalid: "{name} is still INVALID after recompiling.",
+      recompileRunning: "Recompiling {name}…",
+      recompileAllRunning: "Recompiling {total} invalid objects…",
+      recompileAllDone: "Recompiled {fixed} of {total} invalid objects. Still invalid: {remaining}",
+      invalidObjectTooltip: "INVALID — needs recompiling",
+      invalidObjectType: {
+        VIEW: "View",
+        PROCEDURE: "Procedure",
+        FUNCTION: "Function",
+        PACKAGE: "Package",
+        "PACKAGE BODY": "Package Body",
+        TRIGGER: "Trigger",
+        TYPE: "Type",
+        "TYPE BODY": "Type Body",
+        SYNONYM: "Synonym",
+      },
       stubRename:
         "Rename is only supported on Oracle and PostgreSQL (tables/views) in v1.",
       stubDrop: "DROP is not supported for this object on this driver.",
@@ -817,6 +841,7 @@ export const enMessages = {
       kindSynonym: "Synonym",
       kindTrigger: "Trigger",
       kindType: "Type",
+      status: "Status",
     },
     columns: {
       loading: "Loading columns...",

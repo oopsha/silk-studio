@@ -7,7 +7,6 @@ import { QueryExecutionService } from "../query/queryExecutionService";
 import { assertReadOnlyQueryAllowed } from "../query/sqlGuard";
 import { ConnectionService } from "./connectionService";
 import { ConnectionTransactionService } from "./connectionTransactionService";
-import { ConnectionTreeService } from "./connectionTreeService";
 import {
   buildPlsqlTabLabel,
   isEditableSourceTab,
@@ -20,7 +19,7 @@ import { registerPendingDdlSave } from "./pendingDdlSaveService";
 import { buildPlsqlSaveSql } from "./plsqlSaveSql";
 import { recordPlsqlSnapshotBestEffort } from "./plsqlSnapshotService";
 import { bridgeFetchObjectDdl } from "./connectionDdlBridge";
-import { reportPlsqlCompileDiagnostics } from "./plsqlCompileService";
+import { finishPlsqlSaveCompile } from "./plsqlCompileService";
 import { driverAutoCommitsDdl, supportsCompileDiagnostics } from "../sql/sqlDialect";
 
 function assertSaveAllowed(ref: PlsqlEditorRef): void {
@@ -190,11 +189,6 @@ export async function executePlsqlSave(
       throw new Error(message);
     }
   }
-  await ConnectionTreeService.invalidateAndRefreshSchema(
-    ref.profileId,
-    ref.schemaName,
-    ref.catalogName ?? undefined,
-  );
 
   const tab = EditorService.getTab(tabId);
   if (tab) {
@@ -224,17 +218,17 @@ export async function executePlsqlSave(
     } else {
       await recordPlsqlSnapshotBestEffort(ref, savedContent, "save");
       EditorService.markTabSaved(tabId, savedUri, savedLabel);
-      AppNotificationService.show(tKey("app.plsql.saveSucceeded"), "success");
+      // With a compile step the result dialog reports the outcome instead.
+      if (!supportsCompileDiagnostics(profile.driverId)) {
+        AppNotificationService.show(tKey("app.plsql.saveSucceeded"), "success");
+      }
     }
   }
 
-  // Surface the same line/column compile diagnostics the fast "Save" action shows — the DB
-  // object was just replaced either way, so this dialog-confirmed path shouldn't leave the
-  // user unaware the object came out INVALID. Only Oracle has this diagnostics step; other
-  // dialects already surfaced any syntax/reference error as a failed statement above.
-  if (supportsCompileDiagnostics(profile.driverId)) {
-    await reportPlsqlCompileDiagnostics(tabId, ref);
-  }
+  // Same as the fast "Save": Oracle reports compile diagnostics, patches the Explorer rows and
+  // shows the result dialog; other dialects (any error already failed a statement above) just
+  // reload the schema.
+  await finishPlsqlSaveCompile(tabId, ref, profile.driverId);
 }
 
 export function formatPlsqlSaveError(error: unknown, fallback: string): string {

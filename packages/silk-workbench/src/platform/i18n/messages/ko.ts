@@ -3,6 +3,7 @@ import type { MessageCatalog } from "./en";
 export const koMessages = {
   common: {
     save: "저장",
+    ok: "확인",
     clear: "지우기",
     refresh: "새로 고침",
     collapseAll: "모두 접기",
@@ -513,6 +514,7 @@ export const koMessages = {
       synonyms: "시노님",
       triggers: "트리거",
       types: "타입",
+      invalidObjects: "무효 객체",
     },
     connection: {
       newTitle: "새 연결",
@@ -738,6 +740,28 @@ export const koMessages = {
       stubEditOracle:
         "편집은 Oracle 프로시저·함수·패키지에서 사용할 수 있습니다.",
       stubReadOnly: "읽기 전용 모드가 켜져 있습니다.",
+      recompile: "다시 컴파일",
+      recompileAll: "모두 다시 컴파일",
+      recompileSucceeded: "{name}을(를) 다시 컴파일했습니다. 이제 유효(VALID) 상태입니다.",
+      recompileResultTitle: "다시 컴파일 결과",
+      recompileDependentsInvalid: "이 객체를 참조하는 다음 객체는 아직 무효 상태입니다:",
+      recompileMoreErrors: "… 오류 {count}개 더 있음",
+      recompileStillInvalid: "{name}은(는) 다시 컴파일한 뒤에도 무효(INVALID) 상태입니다.",
+      recompileRunning: "{name}을(를) 다시 컴파일하는 중…",
+      recompileAllRunning: "무효 객체 {total}개를 다시 컴파일하는 중…",
+      recompileAllDone: "무효 객체 {total}개 중 {fixed}개를 다시 컴파일했습니다. 남은 무효 객체: {remaining}개",
+      invalidObjectTooltip: "무효(INVALID) — 다시 컴파일이 필요합니다",
+      invalidObjectType: {
+        VIEW: "뷰",
+        PROCEDURE: "프로시저",
+        FUNCTION: "함수",
+        PACKAGE: "패키지",
+        "PACKAGE BODY": "패키지 바디",
+        TRIGGER: "트리거",
+        TYPE: "타입",
+        "TYPE BODY": "타입 바디",
+        SYNONYM: "시노님",
+      },
       stubRename:
         "이름 바꾸기는 v1에서 Oracle·PostgreSQL(테이블/뷰)만 지원합니다.",
       stubDrop: "이 드라이버의 해당 개체에는 DROP을 지원하지 않습니다.",
@@ -815,6 +839,7 @@ export const koMessages = {
       kindSynonym: "동의어",
       kindTrigger: "트리거",
       kindType: "타입",
+      status: "상태",
     },
     columns: {
       loading: "컬럼 로드 중...",

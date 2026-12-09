@@ -8,7 +8,7 @@
   min-width: 220px;
   max-width: min(420px, 90vw);
   margin: 0;
-  padding: 4px 20px 4px 0;
+  padding: 4px 0;
   font-family: var(--font-family);
   font-size: 13px;
   line-height: 1.4;
@@ -21,11 +21,17 @@
   app-region: no-drag;
 }
 
+/* 우클릭 메뉴는 항목을 div로 감싸므로, 감싼 요소 안에서도 버튼이 메뉴 폭을 채우게 한다. */
+.tab-bar-menu > div:not(.tab-bar-menu__separator) {
+  display: flex;
+  flex-direction: column;
+}
+
 .tab-bar-menu__item {
   display: flex;
   align-items: center;
   box-sizing: border-box;
-  width: calc(100% - 8px);
+  flex-shrink: 0;
   min-height: 24px;
   margin: 0 4px;
   padding: 0;
@@ -78,7 +84,7 @@
 .tab-bar-menu__keybinding {
   flex-shrink: 0;
   margin-left: 24px;
-  padding-right: 0;
+  padding-right: 12px;
   color: var(--color-description);
   font-size: 12px;
 }

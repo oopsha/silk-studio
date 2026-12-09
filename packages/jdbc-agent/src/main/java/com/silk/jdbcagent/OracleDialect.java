@@ -62,6 +62,11 @@ final class OracleDialect implements DbDialect {
   }
 
   @Override
+  public boolean supportsInvalidObjects() {
+    return true;
+  }
+
+  @Override
   public List<MetadataGroupId> supportedGroups() {
     return List.of(
         MetadataGroupId.TABLES,
@@ -1055,9 +1060,11 @@ final class OracleDialect implements DbDialect {
         && !normalizedKind.equals("function")
         && !normalizedKind.equals("package")
         && !normalizedKind.equals("view")
-        && !normalizedKind.equals("trigger")) {
+        && !normalizedKind.equals("trigger")
+        && !normalizedKind.equals("type")
+        && !normalizedKind.equals("synonym")) {
       throw new RuntimeException(
-          "Compile is only supported for procedure, function, package, view, and trigger.");
+          "Compile is only supported for procedure, function, package, view, trigger, type, and synonym.");
     }
 
     String alterSql = buildCompileAlterSql(schemaName, objectName, normalizedKind, packageBody);
@@ -1090,6 +1097,9 @@ final class OracleDialect implements DbDialect {
     result.put("dialectId", id());
     result.put("objectStatus", objectStatus);
     result.set("errors", errors);
+    result.set(
+        "affectedObjects",
+        collectAffectedObjects(connection, schemaName, objectName, mapper.createArrayNode()));
     return result;
   }
 
@@ -1126,6 +1136,12 @@ final class OracleDialect implements DbDialect {
           }
         }
         if (foundTypes.containsAll(oracleTypes)) return "VALID";
+        // A type (or package compiled as a whole) need not have a body: the spec alone is enough.
+        if ((foundTypes.contains("TYPE") && oracleTypes.contains("TYPE BODY"))
+            || (foundTypes.contains("PACKAGE") && oracleTypes.contains("PACKAGE BODY")
+                && oracleTypes.contains("PACKAGE"))) {
+          return "VALID";
+        }
       }
     }
     return "UNKNOWN";
@@ -1308,6 +1324,9 @@ final class OracleDialect implements DbDialect {
       }
       case "view" -> "ALTER VIEW " + qualified + " COMPILE";
       case "trigger" -> "ALTER TRIGGER " + qualified + " COMPILE";
+      // ALTER TYPE … COMPILE recompiles the spec and (if any) the body.
+      case "type" -> "ALTER TYPE " + qualified + " COMPILE";
+      case "synonym" -> "ALTER SYNONYM " + qualified + " COMPILE";
       default -> throw new IllegalArgumentException("Unsupported compile kind: " + kind);
     };
   }
@@ -1324,6 +1343,8 @@ final class OracleDialect implements DbDialect {
       }
       case "view" -> List.of("VIEW");
       case "trigger" -> List.of("TRIGGER");
+      case "type" -> List.of("TYPE", "TYPE BODY");
+      case "synonym" -> List.of("SYNONYM");
       default -> List.of();
     };
   }
@@ -1404,6 +1425,273 @@ final class OracleDialect implements DbDialect {
   public void collectSchemaObjects(
       Connection connection,
       String catalog,
+      String schemaName,
+      boolean includeSecondaryKinds,
+      ArrayNode objects)
+      throws SQLException {
+    long startedAt = System.nanoTime();
+    collectSchemaObjectsByKind(connection, schemaName, includeSecondaryKinds, objects);
+    JdbcDiagnostics.logSlowOperation(
+        "metadata.oracleObjectsByKind", startedAt, "secondary=" + includeSecondaryKinds);
+    // Only on a full (Explorer "expand schema") load — bulk/prefetch lite loads skip the extra
+    // dictionary queries, like they skip the secondary kinds.
+    if (includeSecondaryKinds) {
+      appendInvalidObjects(connection, schemaName, objects);
+    }
+  }
+
+  /** {@code ALL_OBJECTS.OBJECT_TYPE} → Explorer object kind, for types that can go INVALID. */
+  private static final Map<String, String> INVALID_OBJECT_TYPE_TO_KIND =
+      Map.ofEntries(
+          Map.entry("VIEW", "view"),
+          Map.entry("PROCEDURE", "procedure"),
+          Map.entry("FUNCTION", "function"),
+          Map.entry("PACKAGE", "package"),
+          Map.entry("PACKAGE BODY", "package"),
+          Map.entry("TRIGGER", "trigger"),
+          Map.entry("TYPE", "type"),
+          Map.entry("TYPE BODY", "type"),
+          Map.entry("SYNONYM", "synonym"));
+
+  /** Compile errors kept per invalid object for the Explorer tooltip. */
+  private static final int INVALID_OBJECT_ERROR_LIMIT = 3;
+
+  /**
+   * Marks objects Oracle reports as not VALID ({@code ALL_OBJECTS.STATUS}) with
+   * {@code invalid}/{@code invalidTypes}/{@code invalidErrors}, and also emits one copy per
+   * invalid object tagged {@link DbDialect#INVALID_OBJECTS_TAG} so {@link Main} moves it into the
+   * schema's {@code invalidObjects} list (the Explorer's "Invalid objects" node). A package (or type) whose spec or body is invalid is one
+   * entry listing both parts in {@code invalidTypes}. Best effort: a dictionary view the user
+   * can't read just means no invalid markers.
+   */
+  /** Whether {@code schemaName} is the login schema (so the faster USER_* views apply). */
+  private static boolean isLoginSchema(Connection connection, String schemaName) {
+    try {
+      return schemaName.equalsIgnoreCase(connection.getMetaData().getUserName());
+    } catch (SQLException ignored) {
+      return false;
+    }
+  }
+
+  /**
+   * Adds up to {@link #INVALID_OBJECT_ERROR_LIMIT} compile errors to each invalid entry's
+   * {@code invalidErrors}, querying ALL_ERRORS/USER_ERRORS only for those entries' names.
+   */
+  private static void fillInvalidErrors(
+      Connection connection,
+      boolean ownSchema,
+      String schemaName,
+      Map<String, ObjectNode> entriesByKey) {
+    List<String> names = new ArrayList<>(new LinkedHashSet<>(
+        entriesByKey.values().stream()
+            .filter(entry -> entry.path("invalid").asBoolean(false))
+            .map(entry -> entry.path("name").asText())
+            .toList()));
+    if (names.isEmpty()) {
+      return;
+    }
+    if (names.size() > 200) {
+      names = names.subList(0, 200);
+    }
+    long startedAt = System.nanoTime();
+    String errorSql =
+        (ownSchema
+                ? "SELECT NAME, TYPE, LINE, POSITION, TEXT FROM USER_ERRORS WHERE"
+                : "SELECT NAME, TYPE, LINE, POSITION, TEXT FROM ALL_ERRORS WHERE OWNER = ? AND")
+            + " ATTRIBUTE = 'ERROR' AND NAME IN ("
+            + String.join(", ", java.util.Collections.nCopies(names.size(), "?"))
+            + ") ORDER BY NAME, TYPE, SEQUENCE";
+    try (PreparedStatement statement = connection.prepareStatement(errorSql)) {
+      int index = 1;
+      if (!ownSchema) {
+        statement.setString(index++, schemaName);
+      }
+      for (String name : names) {
+        statement.setString(index++, name);
+      }
+      try (ResultSet rs = statement.executeQuery()) {
+        while (rs.next()) {
+          String type = rs.getString("TYPE");
+          String kind = type == null ? null : INVALID_OBJECT_TYPE_TO_KIND.get(type);
+          ObjectNode entry =
+              kind == null ? null : entriesByKey.get(kind + "\u0000" + rs.getString("NAME"));
+          if (entry == null) {
+            continue;
+          }
+          ArrayNode errors = (ArrayNode) entry.get("invalidErrors");
+          if (errors.size() >= INVALID_OBJECT_ERROR_LIMIT) {
+            continue;
+          }
+          String text = rs.getString("TEXT");
+          text = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+          if (text.length() > 200) {
+            text = text.substring(0, 200) + "…";
+          }
+          errors.add(type + " " + rs.getInt("LINE") + ":" + rs.getInt("POSITION") + " " + text);
+        }
+      }
+    } catch (SQLException ignored) {
+      // No error text — the invalid markers themselves are still useful.
+    } finally {
+      JdbcDiagnostics.logSlowOperation(
+          "metadata.oracleInvalidErrors", startedAt, "own=" + ownSchema + " names=" + names.size());
+    }
+  }
+
+  /**
+   * After a compile: current validity of the object itself and of the same-schema objects that
+   * reference it (the only objects whose status a compile can change), in the same shape as the
+   * Explorer's invalid markers — {@code invalid: false} entries tell the Explorer to clear a badge.
+   */
+  private static ArrayNode collectAffectedObjects(
+      Connection connection, String schemaName, String objectName, ArrayNode out) {
+    boolean ownSchema = isLoginSchema(connection, schemaName);
+    long startedAt = System.nanoTime();
+    Map<String, ObjectNode> byKey = new LinkedHashMap<>();
+    String types =
+        String.join(", ", java.util.Collections.nCopies(INVALID_OBJECT_TYPE_TO_KIND.size(), "?"));
+    String sql =
+        ownSchema
+            ? "SELECT OBJECT_NAME, OBJECT_TYPE, STATUS FROM USER_OBJECTS WHERE OBJECT_TYPE IN ("
+                + types
+                + ") AND (OBJECT_NAME = ? OR OBJECT_NAME IN (SELECT NAME FROM USER_DEPENDENCIES"
+                + " WHERE REFERENCED_OWNER = ? AND REFERENCED_NAME = ?))"
+            : "SELECT OBJECT_NAME, OBJECT_TYPE, STATUS FROM ALL_OBJECTS WHERE OWNER = ?"
+                + " AND OBJECT_TYPE IN ("
+                + types
+                + ") AND (OBJECT_NAME = ? OR OBJECT_NAME IN (SELECT NAME FROM ALL_DEPENDENCIES"
+                + " WHERE OWNER = ? AND REFERENCED_OWNER = ? AND REFERENCED_NAME = ?))";
+    try (PreparedStatement statement = connection.prepareStatement(sql)) {
+      int index = 1;
+      if (!ownSchema) {
+        statement.setString(index++, schemaName);
+      }
+      for (String type : INVALID_OBJECT_TYPE_TO_KIND.keySet()) {
+        statement.setString(index++, type);
+      }
+      statement.setString(index++, objectName);
+      if (!ownSchema) {
+        statement.setString(index++, schemaName);
+      }
+      statement.setString(index++, schemaName);
+      statement.setString(index++, objectName);
+      try (ResultSet rs = statement.executeQuery()) {
+        while (rs.next()) {
+          String name = rs.getString("OBJECT_NAME");
+          String type = rs.getString("OBJECT_TYPE");
+          String kind = type == null ? null : INVALID_OBJECT_TYPE_TO_KIND.get(type);
+          if (name == null || kind == null) {
+            continue;
+          }
+          ObjectNode entry =
+              byKey.computeIfAbsent(
+                  kind + "\u0000" + name,
+                  key -> {
+                    ObjectNode created = out.objectNode();
+                    created.put("name", name);
+                    created.put("kind", kind);
+                    created.put("invalid", false);
+                    created.putArray("invalidTypes");
+                    created.putArray("invalidErrors");
+                    return created;
+                  });
+          if (!"VALID".equalsIgnoreCase(rs.getString("STATUS"))) {
+            entry.put("invalid", true);
+            ((ArrayNode) entry.get("invalidTypes")).add(type);
+          }
+        }
+      }
+    } catch (SQLException ignored) {
+      return out;
+    } finally {
+      JdbcDiagnostics.logSlowOperation(
+          "compile.oracleAffectedObjects", startedAt, "own=" + ownSchema);
+    }
+    fillInvalidErrors(connection, ownSchema, schemaName, byKey);
+    for (ObjectNode entry : byKey.values()) {
+      out.add(entry);
+    }
+    return out;
+  }
+
+  private static void appendInvalidObjects(
+      Connection connection, String schemaName, ArrayNode objects) {
+    // USER_* dictionary views skip ALL_*'s per-row privilege checks, which made these lookups
+    // take several seconds on some databases; use them when browsing the login schema.
+    boolean ownSchema = isLoginSchema(connection, schemaName);
+    long startedAt = System.nanoTime();
+    Map<String, ObjectNode> invalidByKey = new LinkedHashMap<>();
+    String placeholders =
+        String.join(", ", java.util.Collections.nCopies(INVALID_OBJECT_TYPE_TO_KIND.size(), "?"));
+    String sql =
+        (ownSchema
+                ? "SELECT OBJECT_NAME, OBJECT_TYPE FROM USER_OBJECTS WHERE STATUS <> 'VALID'"
+                : "SELECT OBJECT_NAME, OBJECT_TYPE FROM ALL_OBJECTS WHERE OWNER = ?"
+                    + " AND STATUS <> 'VALID'")
+            + " AND OBJECT_TYPE IN ("
+            + placeholders
+            + ") ORDER BY OBJECT_NAME, OBJECT_TYPE";
+    try (PreparedStatement statement = connection.prepareStatement(sql)) {
+      int index = 1;
+      if (!ownSchema) {
+        statement.setString(index++, schemaName);
+      }
+      for (String type : INVALID_OBJECT_TYPE_TO_KIND.keySet()) {
+        statement.setString(index++, type);
+      }
+      try (ResultSet rs = statement.executeQuery()) {
+        while (rs.next()) {
+          String name = rs.getString("OBJECT_NAME");
+          String type = rs.getString("OBJECT_TYPE");
+          String kind = type == null ? null : INVALID_OBJECT_TYPE_TO_KIND.get(type);
+          if (name == null || name.isBlank() || kind == null) {
+            continue;
+          }
+          ObjectNode entry =
+              invalidByKey.computeIfAbsent(
+                  kind + " " + name,
+                  key -> {
+                    ObjectNode created = objects.objectNode();
+                    created.put("name", name);
+                    created.put("kind", kind);
+                    created.put("invalid", true);
+                    created.putArray("invalidTypes");
+                    created.putArray("invalidErrors");
+                    return created;
+                  });
+          ((ArrayNode) entry.get("invalidTypes")).add(type);
+        }
+      }
+    } catch (SQLException ignored) {
+      return;
+    } finally {
+      JdbcDiagnostics.logSlowOperation(
+          "metadata.oracleInvalidObjects", startedAt, "own=" + ownSchema);
+    }
+    if (invalidByKey.isEmpty()) {
+      return;
+    }
+
+    fillInvalidErrors(connection, ownSchema, schemaName, invalidByKey);
+
+    for (JsonNode object : objects) {
+      ObjectNode invalid =
+          invalidByKey.get(object.path("kind").asText("") + " " + object.path("name").asText(""));
+      if (invalid != null && object instanceof ObjectNode target) {
+        target.put("invalid", true);
+        target.set("invalidTypes", invalid.get("invalidTypes").deepCopy());
+        target.set("invalidErrors", invalid.get("invalidErrors").deepCopy());
+      }
+    }
+    for (ObjectNode invalid : invalidByKey.values()) {
+      ObjectNode copy = objects.addObject();
+      copy.setAll(invalid);
+      copy.put(DbDialect.INVALID_OBJECTS_TAG, true);
+    }
+  }
+
+  private void collectSchemaObjectsByKind(
+      Connection connection,
       String schemaName,
       boolean includeSecondaryKinds,
       ArrayNode objects)

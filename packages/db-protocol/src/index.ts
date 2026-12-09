@@ -72,6 +72,12 @@ export type MetadataObject = {
   kind: MetadataObjectKind;
   /** Optional database object description/comment, when the dialect exposes one. */
   comment?: string;
+  /** Oracle: the object (or a part of it, see `invalidTypes`) is not VALID in ALL_OBJECTS. */
+  invalid?: boolean;
+  /** Oracle object types that are invalid, e.g. `["PACKAGE BODY"]`. */
+  invalidTypes?: string[];
+  /** First few compile errors from ALL_ERRORS, e.g. `PACKAGE BODY 12:5 PLS-00201: …`. */
+  invalidErrors?: string[];
 };
 
 /**
@@ -103,6 +109,11 @@ export type MetadataSchema = {
   name: string;
   /** Only groups the connected database supports are present here — see `MetadataGroupId`. */
   groups: MetadataGroup[];
+  /**
+   * Oracle full loads only: every invalid object in the schema (also flagged inside `groups`),
+   * for the Explorer's "Invalid objects" node. Absent on databases without object validity.
+   */
+  invalidObjects?: MetadataObject[];
 };
 
 /** Catalog/database entry for dialects with a Databases explorer level (SQL Server). */
@@ -440,6 +451,11 @@ export type ConnectionCompileResult = {
   /** Database object status after compilation. Oracle reports VALID/INVALID via ALL_OBJECTS. */
   objectStatus?: "VALID" | "INVALID" | "UNKNOWN";
   errors: ConnectionCompileError[];
+  /**
+   * Oracle: current validity of the compiled object and of the same-schema objects referencing
+   * it (`invalid: false` = now valid), so the Explorer can update just those rows.
+   */
+  affectedObjects?: MetadataObject[];
 };
 
 /** Compile-time object reference (`connection.dependencies` / `connection.dependents`). */
@@ -623,7 +639,9 @@ function isMetadataSchema(value: unknown): value is MetadataSchema {
     typeof item.name === "string" &&
     (item.system === undefined || typeof item.system === "boolean") &&
     Array.isArray(item.groups) &&
-    item.groups.every(isMetadataGroup)
+    item.groups.every(isMetadataGroup) &&
+    (item.invalidObjects === undefined ||
+      (Array.isArray(item.invalidObjects) && item.invalidObjects.every(isMetadataObject)))
   );
 }
 
