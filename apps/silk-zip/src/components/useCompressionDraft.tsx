@@ -16,6 +16,8 @@ const EMPTY_ARCHIVE: ArchiveListing = { path: "draft", format: "", engine: "", e
 export function useCompressionDraft(displayName: string) {
   const pending = usePendingChanges(EMPTY_ARCHIVE, { alwaysEditable: true });
   const [scanning, setScanning] = useState(false);
+  /** Items read so far while `scanning`. */
+  const [scanned, setScanned] = useState(0);
   const entries = useMemo<DraftEntry[]>(
     () => (pending.view?.entries ?? []).map((entry) => ({ sourcePath: entry.sourcePath ?? null, archivePath: clean(entry.path), directory: entry.directory, size: entry.size })),
     [pending.view],
@@ -24,11 +26,12 @@ export function useCompressionDraft(displayName: string) {
   const view = useMemo<ArchiveListing>(() => ({ ...(pending.view ?? EMPTY_ARCHIVE), path: displayName }), [pending.view, displayName]);
   const add = useCallback(async (paths: string[], folder = ""): Promise<string | null> => {
     setScanning(true);
+    setScanned(0);
     try {
-      return await pending.add(paths, folder);
+      return await pending.add(paths, folder, setScanned);
     } finally {
       setScanning(false);
     }
   }, [pending.add]);
-  return { pending, view, entries, add, reset: pending.discard, scanning };
+  return { pending, view, entries, add, reset: pending.discard, scanning, scanned };
 }

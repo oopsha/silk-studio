@@ -103,26 +103,36 @@ fn file_sizes(paths: Vec<String>) -> Vec<(String, Option<u64>, bool)> {
 #[tauri::command]
 async fn draft_scan(
     paths: Vec<String>,
+    on_progress: tauri::ipc::Channel<usize>,
 ) -> Result<Vec<(String, String, Option<u64>, bool)>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        use silk_archive::create::{follow_link, LinkTarget, MAX_ENTRIES};
+        use std::{path::PathBuf, rc::Rc};
         let mut result = Vec::new();
+        // (path, name in the archive, real path, real paths of the folders holding the links followed)
         let mut pending = Vec::new();
         for path in paths {
-            let path = std::path::PathBuf::from(path);
+            let path = PathBuf::from(path);
             let name = path
                 .file_name()
                 .and_then(|v| v.to_str())
                 .ok_or("항목 이름을 읽을 수 없습니다.")?
                 .to_string();
-            pending.push((path, name));
+            // A chosen item that is itself a link stands for what it points to.
+            let real = std::fs::canonicalize(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            pending.push((path, name, real, Rc::new(Vec::<PathBuf>::new())));
         }
-        while let Some((path, name)) = pending.pop() {
-            if result.len() >= 100_000 {
-                return Err("최대 10만 개 항목까지 추가할 수 있습니다.".to_string());
+        while let Some((path, name, real, earlier)) = pending.pop() {
+            if result.len() % 1000 == 0 && result.len() > 0 {
+                let _ = on_progress.send(result.len());
             }
-            let metadata = std::fs::symlink_metadata(&path)
+            if result.len() >= MAX_ENTRIES {
+                return Err("최대 100만 개 항목까지 추가할 수 있습니다.".to_string());
+            }
+            // Links inside folders were resolved when they were met, so follow them here.
+            let metadata = std::fs::metadata(&real)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
-            if metadata.file_type().is_symlink() || (!metadata.is_file() && !metadata.is_dir()) {
+            if !metadata.is_file() && !metadata.is_dir() {
                 return Err("일반 파일과 폴더만 추가할 수 있습니다.".to_string());
             }
             if metadata.is_dir() {
@@ -132,7 +142,22 @@ async fn draft_scan(
                         .file_name()
                         .into_string()
                         .map_err(|_| "파일 이름을 읽을 수 없습니다.")?;
-                    pending.push((child.path(), format!("{name}/{child_name}")));
+                    let child_path = child.path();
+                    let mut child_real = real.join(&child_name);
+                    let mut child_earlier = earlier.clone();
+                    if child.file_type().map_err(|error| error.to_string())?.is_symlink() {
+                        match follow_link(&child_path, &real, &earlier) {
+                            LinkTarget::File(_) => child_real = std::fs::canonicalize(&child_path).map_err(|error| error.to_string())?,
+                            LinkTarget::Directory { real: target, .. } => {
+                                child_real = target;
+                                let mut chain = (*earlier).clone();
+                                chain.push(real.clone());
+                                child_earlier = Rc::new(chain);
+                            }
+                            LinkTarget::Skip => continue,
+                        }
+                    }
+                    pending.push((child_path, format!("{name}/{child_name}"), child_real, child_earlier));
                 }
             }
             result.push((

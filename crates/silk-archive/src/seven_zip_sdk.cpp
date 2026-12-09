@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 #include <mutex>
+#include <condition_variable>
 #include <string>
 #include "../C/7zCrc.h"
 #include "parallel_deflate.h"
@@ -68,6 +69,84 @@ struct ZipItem {
   bool is_directory;
 };
 
+// A file being compressed, which adds the bytes read to `read_bytes` as they are read: a large
+// file would otherwise show no progress until all of it is done. Everything else is passed on.
+// Bytes read again after a seek back are not counted twice; whatever was not read (an empty or
+// shrunk file) is added when the stream is released, so a finished file counts its full size.
+class CountingInStream final : public IInStream,
+                               public IStreamGetSize,
+                               public IStreamGetProps,
+                               public IStreamGetProps2,
+                               public IStreamGetProp,
+                               public CMyUnknownImp {
+  Z7_COM_UNKNOWN_IMP_6(IInStream, ISequentialInStream, IStreamGetSize, IStreamGetProps,
+                       IStreamGetProps2, IStreamGetProp)
+  Z7_IFACE_COM7_IMP(ISequentialInStream)
+  Z7_IFACE_COM7_IMP(IInStream)
+  Z7_IFACE_COM7_IMP(IStreamGetSize)
+  Z7_IFACE_COM7_IMP(IStreamGetProps)
+  Z7_IFACE_COM7_IMP(IStreamGetProps2)
+  Z7_IFACE_COM7_IMP(IStreamGetProp)
+
+ public:
+  CountingInStream(CInFileStream *file, std::uint64_t size, std::atomic<std::uint64_t> *read_bytes)
+      : file_(file), holder_(file), size_(size), read_bytes_(read_bytes) {}
+  ~CountingInStream() {
+    if (counted_ < size_) *read_bytes_ += size_ - counted_;
+  }
+
+ private:
+  CInFileStream *file_;
+  CMyComPtr<IInStream> holder_;
+  std::uint64_t size_;
+  std::atomic<std::uint64_t> *read_bytes_;
+  std::uint64_t position_ = 0;
+  std::uint64_t counted_ = 0;
+};
+
+Z7_COM7F_IMF(CountingInStream::Read(void *data, UInt32 size, UInt32 *processed_size)) {
+  UInt32 processed = 0;
+  const HRESULT result = static_cast<IInStream *>(file_)->Read(data, size, &processed);
+  if (processed_size) *processed_size = processed;
+  position_ += processed;
+  if (position_ > counted_) {
+    // Never more than the size the progress expects, even if the file grew meanwhile.
+    const std::uint64_t end = (std::min)(position_, size_);
+    if (end > counted_) *read_bytes_ += end - counted_;
+    counted_ = (std::max)(counted_, end);
+  }
+  return result;
+}
+
+Z7_COM7F_IMF(CountingInStream::Seek(Int64 offset, UInt32 seek_origin, UInt64 *new_position)) {
+  UInt64 position = 0;
+  const HRESULT result = static_cast<IInStream *>(file_)->Seek(offset, seek_origin, &position);
+  if (result == S_OK) position_ = position;
+  if (new_position) *new_position = position;
+  return result;
+}
+
+Z7_COM7F_IMF(CountingInStream::GetSize(UInt64 *size)) {
+  return static_cast<IStreamGetSize *>(file_)->GetSize(size);
+}
+
+Z7_COM7F_IMF(CountingInStream::GetProps(UInt64 *size, FILETIME *c_time, FILETIME *a_time,
+                                        FILETIME *m_time, UInt32 *attrib)) {
+  return static_cast<IStreamGetProps *>(file_)->GetProps(size, c_time, a_time, m_time, attrib);
+}
+
+Z7_COM7F_IMF(CountingInStream::GetProps2(CStreamFileProps *props)) {
+  return static_cast<IStreamGetProps2 *>(file_)->GetProps2(props);
+}
+
+Z7_COM7F_IMF(CountingInStream::GetProperty(PROPID prop_id, PROPVARIANT *value)) {
+  return static_cast<IStreamGetProp *>(file_)->GetProperty(prop_id, value);
+}
+
+Z7_COM7F_IMF(CountingInStream::ReloadProps()) {
+  return static_cast<IStreamGetProp *>(file_)->ReloadProps();
+}
+
 class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
                                     public ICryptoGetTextPassword2,
                                     public IInFileStream_Callback,
@@ -79,26 +158,43 @@ class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
                         std::uint64_t total_bytes, SilkZipProgress progress,
                         void *progress_context, SilkZipFileTiming *timings)
       : items_(items), password_(std::move(password)), total_bytes_(total_bytes),
-        progress_(progress), progress_context_(progress_context), timings_(timings) {}
+        progress_(progress), progress_context_(progress_context), timings_(timings) {
+    // Folders need no reading; they count as done from the start.
+    for (const ZipItem &item : *items_)
+      if (item.is_directory) ++directories_;
+  }
+
+  // Progress counts what has been read, not what has been written. Several threads compress
+  // ahead while the archive is written strictly in order, so the written count stands still
+  // while thousands of files are done, or while one large file holds up those after it.
+  // Returns false when the job was cancelled. The callers run on different threads (the SDK's,
+  // the ticker of silk_7zip_create_archive), so the reports are taken one at a time.
+  bool report() {
+    if (aborted_.load()) return false;
+    if (!progress_) return true;
+    std::lock_guard<std::mutex> lock(report_mutex_);
+    if (progress_(read_bytes_.load(), total_bytes_, directories_ + read_entries_.load(),
+                  static_cast<std::uint32_t>(items_->size()), progress_context_)) {
+      aborted_.store(true);
+      return false;
+    }
+    return true;
+  }
 
   HRESULT InFileStream_On_Error(UINT_PTR, DWORD error) override {
     return error ? HRESULT_FROM_WIN32(error) : E_FAIL;
   }
 
+  // A file's stream is released once the file has been read and compressed; its bytes were
+  // counted while it was read (CountingInStream).
   void InFileStream_On_Destroy(CInFileStream *, UINT_PTR index) override {
-    timings_[index].released_us = elapsed_us();
+    if (timings_) timings_[index].released_us = elapsed_us();
+    ++read_entries_;
   }
 
   Z7_COM7F_IMF(SetTotal(UInt64)) { return S_OK; }
 
-  Z7_COM7F_IMF(SetCompleted(const UInt64 *completed)) {
-    last_completed_bytes_ = completed ? *completed : 0;
-    if (progress_ && progress_(last_completed_bytes_, total_bytes_,
-                               completed_entries_, static_cast<std::uint32_t>(items_->size()),
-                               progress_context_))
-      return E_ABORT;
-    return S_OK;
-  }
+  Z7_COM7F_IMF(SetCompleted(const UInt64 *)) { return report() ? S_OK : E_ABORT; }
 
   Z7_COM7F_IMF(GetUpdateItemInfo(UInt32, Int32 *new_data, Int32 *new_properties,
                                  UInt32 *index_in_archive)) {
@@ -165,23 +261,20 @@ class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
     if (item.is_directory) return S_OK;
     CInFileStream *stream_spec = new CInFileStream;
     CMyComPtr<ISequentialInStream> stream_local(stream_spec);
+    if (aborted_.load()) return E_ABORT;
     if (!stream_spec->Open(item.source_path)) return E_FAIL;
-    if (timings_) {
-      timings_[index].opened_us = elapsed_us();
-      stream_spec->CallbackRef = index;
-      stream_spec->Callback = this;
-    }
-    *stream = stream_local.Detach();
+    if (timings_) timings_[index].opened_us = elapsed_us();
+    stream_spec->CallbackRef = index;
+    stream_spec->Callback = this;
+    CMyComPtr<ISequentialInStream> counting(
+        new CountingInStream(stream_spec, item.size, &read_bytes_));
+    *stream = counting.Detach();
     return S_OK;
   }
 
   Z7_COM7F_IMF(SetOperationResult(Int32 result)) {
     if (result != 0) return E_FAIL;
-    ++completed_entries_;
-    if (progress_ && progress_(last_completed_bytes_, total_bytes_, completed_entries_,
-                               static_cast<std::uint32_t>(items_->size()), progress_context_))
-      return E_ABORT;
-    return S_OK;
+    return report() ? S_OK : E_ABORT;
   }
 
   Z7_COM7F_IMF(GetVolumeSize(UInt32, UInt64 *)) { return S_FALSE; }
@@ -209,8 +302,11 @@ class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
   void *progress_context_;
   SilkZipFileTiming *timings_;
   const std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
-  std::uint32_t completed_entries_ = 0;
-  std::uint64_t last_completed_bytes_ = 0;
+  std::uint32_t directories_ = 0;
+  std::atomic<std::uint32_t> read_entries_{0};
+  std::atomic<std::uint64_t> read_bytes_{0};
+  std::atomic<bool> aborted_{false};
+  std::mutex report_mutex_;
 };
 
 static GUID archive_format_clsid(Byte format_id) {
@@ -295,6 +391,10 @@ class SilkZipOpenCallback final : public IArchiveOpenCallback,
 STDAPI CreateObject(const GUID *clsid, const GUID *iid, void **outObject);
 
 // format: 0 = ZIP, 1 = TAR (uncompressed), 2 = XZ (single file, LZMA2), 3 = 7Z (LZMA2, optional AES).
+namespace {
+unsigned extract_thread_count();
+}  // namespace
+
 extern "C" int silk_7zip_create_archive(std::uint32_t format,
                                      const char *output_path,
                                      const SilkZipSdkInput *inputs,
@@ -344,7 +444,8 @@ extern "C" int silk_7zip_create_archive(std::uint32_t format,
     property_values[1] = static_cast<UInt32>(compression_level);
     property_values[2] = L"ZipCrypto";
     property_values[3] = true;
-    property_values[4] = static_cast<UInt32>(2);
+    // Deflate compresses each entry on its own, so entries go to several threads like extraction.
+    property_values[4] = static_cast<UInt32>(extract_thread_count());
     result = set_properties->SetProperties(property_names, property_values, 5);
     if (result != S_OK) return static_cast<int>(result);
   } else if (format == 3) {
@@ -390,7 +491,27 @@ extern "C" int silk_7zip_create_archive(std::uint32_t format,
   SilkZipUpdateCallback *callback_spec = new SilkZipUpdateCallback(
       &items, password_string, total_bytes, progress, progress_context, timings);
   CMyComPtr<IArchiveUpdateCallback> callback = callback_spec;
+  // The SDK calls back only when it writes an entry, which can pause for a long time (see
+  // `report`); a ticker keeps the progress (and a cancel request) moving in between.
+  std::mutex ticker_mutex;
+  std::condition_variable ticker_wake;
+  bool ticker_stop = false;
+  std::thread ticker([&] {
+    std::unique_lock<std::mutex> lock(ticker_mutex);
+    while (!ticker_wake.wait_for(lock, std::chrono::milliseconds(200), [&] { return ticker_stop; })) {
+      lock.unlock();
+      const bool keep_going = callback_spec->report();
+      lock.lock();
+      if (!keep_going) break;
+    }
+  });
   result = archive->UpdateItems(output_stream, input_count, callback);
+  {
+    std::lock_guard<std::mutex> lock(ticker_mutex);
+    ticker_stop = true;
+  }
+  ticker_wake.notify_all();
+  ticker.join();
   if (result == S_OK && output_spec->Close() != S_OK) result = E_FAIL;
   return static_cast<int>(result);
 }
@@ -1056,6 +1177,7 @@ struct ExtractBatch {
   UInt64 size = 0;
 };
 
+// Used for ZIP creation too.
 // Half of the logical processors, which is the number of physical cores on a CPU with
 // simultaneous multithreading, but at least 2 and at most 8. Measured on a 4-core, 8-thread
 // laptop with the virus scanner excluded (11 GB, 121,628 files): 2 threads 134 s, 4 threads 86 s,

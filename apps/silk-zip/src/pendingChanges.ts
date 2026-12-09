@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ArchiveListing, EntryChange, NewEntry } from "./archive";
 import { tr } from "./i18n";
 
@@ -43,9 +43,12 @@ export function usePendingChanges(archive: ArchiveListing | null, options: { alw
     entries.some((entry) => clean(entry.path).toLocaleLowerCase() === path.toLocaleLowerCase());
 
   /** Adds files and folders from disk below `folder`; resolves with an error message or null. */
-  const add = useCallback(async (paths: string[], folder: string): Promise<string | null> => {
+  /** `onScanned` hears how many items have been read so far (every thousand). */
+  const add = useCallback(async (paths: string[], folder: string, onScanned?: (count: number) => void): Promise<string | null> => {
     if (!archive || !paths.length) return null;
-    const scanned = await invoke<[string, string, number | null, boolean][]>("draft_scan", { paths });
+    const onProgress = new Channel<number>();
+    if (onScanned) onProgress.onmessage = onScanned;
+    const scanned = await invoke<[string, string, number | null, boolean][]>("draft_scan", { paths, onProgress });
     let error: string | null = null;
     setState((current) => {
       const additions: ListedEntry[] = scanned.map(([sourcePath, name, size, directory]) => ({
