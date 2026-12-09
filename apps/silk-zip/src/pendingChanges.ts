@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ArchiveListing, EntryChange, NewEntry } from "./archive";
 import { tr } from "./i18n";
 
 type ListedEntry = ArchiveListing["entries"][number];
 
-interface PendingState {
+export interface PendingState {
   /** The listing these edits belong to; edits of an older listing are ignored. */
   base: ArchiveListing | null;
   entries: ListedEntry[];
@@ -30,10 +30,22 @@ export function canEditArchive(archivePath: string): boolean {
 /** `alwaysEditable`: a new archive that does not exist yet, where every format can be edited. */
 export function usePendingChanges(archive: ArchiveListing | null, options: { alwaysEditable?: boolean } = {}) {
   const [state, setState] = useState<PendingState>({ base: null, entries: [], changes: [], actions: 0 });
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  /** Edits to put back when `base` shows up again (returning to an archive kept in memory). */
+  const restoreRef = useRef<PendingState | null>(null);
 
   useEffect(() => {
+    const saved = restoreRef.current;
+    restoreRef.current = null;
+    if (saved && saved.base === archive) { setState(saved); return; }
     setState({ base: archive, entries: archive ? archive.entries.map((entry) => ({ ...entry })) : [], changes: [], actions: 0 });
   }, [archive]);
+
+  /** The edits as they are now, to keep while another screen is shown (null when they belong to no archive). */
+  const snapshot = useCallback((): PendingState | null => (stateRef.current.base ? stateRef.current : null), []);
+  /** Brings back `saved` once its archive is shown again instead of starting from the listing. */
+  const restore = useCallback((saved: PendingState) => { restoreRef.current = saved; }, []);
 
   const fresh = state.base === archive;
   const view = useMemo<ArchiveListing | null>(() => (archive ? { ...archive, entries: fresh ? state.entries : archive.entries } : null), [archive, state.entries, fresh]);
@@ -48,16 +60,18 @@ export function usePendingChanges(archive: ArchiveListing | null, options: { alw
     if (!archive || !paths.length) return null;
     const onProgress = new Channel<number>();
     if (onScanned) onProgress.onmessage = onScanned;
-    const scanned = await invoke<[string, string, number | null, boolean][]>("draft_scan", { paths, onProgress });
+    const scanned = await invoke<[string, string, number | null, boolean, number][]>("draft_scan", { paths, onProgress });
     let error: string | null = null;
     setState((current) => {
-      const additions: ListedEntry[] = scanned.map(([sourcePath, name, size, directory]) => ({
+      const additions: ListedEntry[] = scanned.map(([sourcePath, name, size, directory, modified]) => ({
         path: folder ? `${folder}/${name}` : name,
         size,
         directory,
         encrypted: false,
         status: "added",
         sourcePath,
+        scannedAt: Date.now(),
+        scannedModified: modified,
       }));
       const clash = additions.find((entry) => exists(current.entries, clean(entry.path)));
       if (clash) {
@@ -128,7 +142,7 @@ export function usePendingChanges(archive: ArchiveListing | null, options: { alw
       .map((entry) => ({ sourcePath: entry.directory && !entry.sourcePath ? null : entry.sourcePath ?? null, archivePath: clean(entry.path) })),
   }), [state]);
 
-  return { view, editable, dirty: fresh && state.actions > 0, count: fresh ? state.actions : 0, add, newFolder, remove, rename, discard, request };
+  return { view, editable, dirty: fresh && state.actions > 0, count: fresh ? state.actions : 0, add, newFolder, remove, rename, discard, request, snapshot, restore };
 }
 
 export type PendingChanges = ReturnType<typeof usePendingChanges>;

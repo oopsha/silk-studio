@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import type { ArchiveListing } from "../archive";
 import { usePendingChanges } from "../pendingChanges";
 
-export type DraftEntry = { sourcePath: string | null; archivePath: string; directory: boolean; size: number | null };
+export type DraftEntry = { sourcePath: string | null; archivePath: string; directory: boolean; size: number | null; scannedAt?: number; scannedModified?: number };
 
 const clean = (path: string) => path.replace(/\\/g, "/").split("/").filter((part) => part !== "" && part !== ".").join("/");
 
@@ -19,7 +19,7 @@ export function useCompressionDraft(displayName: string) {
   /** Items read so far while `scanning`. */
   const [scanned, setScanned] = useState(0);
   const entries = useMemo<DraftEntry[]>(
-    () => (pending.view?.entries ?? []).map((entry) => ({ sourcePath: entry.sourcePath ?? null, archivePath: clean(entry.path), directory: entry.directory, size: entry.size })),
+    () => (pending.view?.entries ?? []).map((entry) => ({ sourcePath: entry.sourcePath ?? null, archivePath: clean(entry.path), directory: entry.directory, size: entry.size, scannedAt: entry.scannedAt, scannedModified: entry.scannedModified })),
     [pending.view],
   );
   /** The listing shown in the explorer, named like the archive that will be written. */

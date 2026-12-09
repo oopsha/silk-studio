@@ -43,6 +43,8 @@ type Props = {
   footer?: ReactNode;
   /** Shown instead of "이 폴더는 비어 있습니다." when a folder has no items. */
   emptyMessage?: ReactNode;
+  /** Shown in place of the list (and its counts) while the caller is still reading what the list will hold. */
+  loadingMessage?: ReactNode;
   viewMode?: ResourceViewMode;
   /** Replaces the folder tree in the sidebar (e.g. with a search view). */
   sidebar?: ReactNode;
@@ -62,9 +64,11 @@ type Props = {
   onRouteChange?: (route: readonly ResourceNode[]) => void;
 };
 
-export default function ResourceExplorer({ source, onOpenFile, onSelectionChange, extraColumns = [], columns, statusIcons, header, sidebarTitle, footer, emptyMessage, viewMode = "details", sidebar, locate, addressExtra, onListContextMenu, onTreeContextMenu, rowAction, onRowMenu, resetKey, onRouteChange }: Props) {
+export default function ResourceExplorer({ source, onOpenFile, onSelectionChange, extraColumns = [], columns, statusIcons, header, sidebarTitle, footer, emptyMessage, loadingMessage, viewMode = "details", sidebar, locate, addressExtra, onListContextMenu, onTreeContextMenu, rowAction, onRowMenu, resetKey, onRouteChange }: Props) {
   const [route, setRoute] = useState<readonly ResourceNode[]>([source.root]);
   const [nodes, setNodes] = useState<readonly ResourceNode[] | null>(null);
+  /** The source `nodes` were read from: right after the source is replaced the old nodes are still there for one render. */
+  const loadedSource = useRef<unknown>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState(0);
@@ -102,6 +106,7 @@ export default function ResourceExplorer({ source, onOpenFile, onSelectionChange
     Promise.resolve().then(() => source.readChildren(current.id)).then((children) => {
       if (!active) return;
       const sorted = sortResources(children);
+      loadedSource.current = source;
       setNodes(sorted);
       const wanted = pendingSelect.current;
       if (wanted) { pendingSelect.current = null; focusNode(sorted, wanted); }
@@ -166,7 +171,7 @@ export default function ResourceExplorer({ source, onOpenFile, onSelectionChange
     </nav>
   );
   const pager = (
-    <footer className="resource-explorer__pager"><span>{nodes?.filter((node) => node.directory).length ?? 0}{koEn("개 폴더", " folder(s)")} · {nodes?.filter((node) => !node.directory).length ?? 0}{koEn("개 파일", " file(s)")}</span>{pages > 1 ? <><button disabled={page === 0} onClick={() => setPage(page - 1)}>{koEn("이전", "Previous")}</button><span>{page + 1} / {pages}</span><button disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>{koEn("다음", "Next")}</button></> : null}</footer>
+    <footer className="resource-explorer__pager">{loadingMessage ? <span /> : <span>{nodes?.filter((node) => node.directory).length ?? 0}{koEn("개 폴더", " folder(s)")} · {nodes?.filter((node) => !node.directory).length ?? 0}{koEn("개 파일", " file(s)")}</span>}{pages > 1 ? <><button disabled={page === 0} onClick={() => setPage(page - 1)}>{koEn("이전", "Previous")}</button><span>{page + 1} / {pages}</span><button disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>{koEn("다음", "Next")}</button></> : null}</footer>
   );
   return <div className="resource-explorer">
     <div className="resource-explorer__body" ref={body}>
@@ -190,7 +195,7 @@ export default function ResourceExplorer({ source, onOpenFile, onSelectionChange
           </tr>)}
         </tbody></table>}
         {marqueeSelection.overlay}
-        {error ? <div className="resource-explorer__message" role="alert">{error} <button onClick={() => setRevision(revision + 1)}>{koEn("다시 시도", "Retry")}</button></div> : nodes === null ? <div className="resource-explorer__message" role="status">{koEn("불러오는 중…", "Loading…")}</div> : nodes.length === 0 ? <div className="resource-explorer__message">{emptyMessage ?? koEn("이 폴더는 비어 있습니다.", "This folder is empty.")}</div> : null}
+        {loadingMessage ? <div className="resource-explorer__message" role="status">{loadingMessage}</div> : error ? <div className="resource-explorer__message" role="alert">{error} <button onClick={() => setRevision(revision + 1)}>{koEn("다시 시도", "Retry")}</button></div> : nodes === null || loadedSource.current !== source ? <div className="resource-explorer__message" role="status">{koEn("불러오는 중…", "Loading…")}</div> : nodes.length === 0 ? <div className="resource-explorer__message">{emptyMessage ?? koEn("이 폴더는 비어 있습니다.", "This folder is empty.")}</div> : null}
       </div>
           {pager}
         </div>

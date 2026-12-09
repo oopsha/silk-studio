@@ -18,6 +18,14 @@ class HistoryServiceImpl {
     this.updateContextKeys();
   }
 
+  /** Puts `location` in place of the current one (the first screen of a window that opened straight into a file). */
+  replace(location: NavigationLocation): void {
+    this.backStack.pop();
+    this.backStack.push(location);
+    this.forwardStack.length = 0;
+    this.updateContextKeys();
+  }
+
   goBack(): void {
     if (!this.canGoBack()) return;
 

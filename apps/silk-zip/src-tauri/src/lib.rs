@@ -104,7 +104,7 @@ fn file_sizes(paths: Vec<String>) -> Vec<(String, Option<u64>, bool)> {
 async fn draft_scan(
     paths: Vec<String>,
     on_progress: tauri::ipc::Channel<usize>,
-) -> Result<Vec<(String, String, Option<u64>, bool)>, String> {
+) -> Result<Vec<(String, String, Option<u64>, bool, i64)>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use silk_archive::create::{follow_link, LinkTarget, MAX_ENTRIES};
         use std::{path::PathBuf, rc::Rc};
@@ -165,6 +165,12 @@ async fn draft_scan(
                 name,
                 metadata.is_file().then(|| metadata.len()),
                 metadata.is_dir(),
+                // Modified time in seconds, kept so compressing does not have to read the file again.
+                metadata
+                    .modified()
+                    .ok()
+                    .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |value| value.as_secs().min(i64::MAX as u64) as i64),
             ));
         }
         Ok(result)
