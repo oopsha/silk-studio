@@ -33,6 +33,12 @@ export interface DraftOptions {
 
 interface ArchiveExplorerProps {
   archive: ArchiveListing;
+  /** The archive is still being read: the list shows this instead of its (empty) items. */
+  loadingMessage?: string;
+  /** Folder to open when this archive is shown again (kept from the last visit). */
+  startFolder?: string;
+  /** Hears each folder the list moves to, so the caller can offer it back as `startFolder`. */
+  onFolderChange?: (archivePath: string, folder: string) => void;
   draft?: DraftOptions;
   /** A file is being dragged over the window. */
   dragging?: boolean;
@@ -60,7 +66,7 @@ export interface ArchiveEditor {
   discard: () => void;
 }
 
-export default function ArchiveExplorer({ archive, draft, dragging, onExtract, onTest, onRename, selectionRef, folderRef, selectedPathsRef, editor }: ArchiveExplorerProps) {
+export default function ArchiveExplorer({ archive, loadingMessage, startFolder, onFolderChange, draft, dragging, onExtract, onTest, onRename, selectionRef, folderRef, selectedPathsRef, editor }: ArchiveExplorerProps) {
   const layout = useLayoutState();
   const activeView = useActiveView();
   const [locate, setLocate] = useState<ResourceLocate | undefined>(undefined);
@@ -90,7 +96,14 @@ export default function ArchiveExplorer({ archive, draft, dragging, onExtract, o
     const path = last ? archiveNodePath(archive, last) ?? "" : "";
     folderRef.current = path;
     setFolder(path);
-  }, [archive, folderRef]);
+    onFolderChange?.(archive.path, path);
+  }, [archive, folderRef, onFolderChange]);
+
+  useEffect(() => {
+    if (startFolder) setLocate((previous) => ({ route: archiveRoute(archive, startFolder), select: "", nonce: (previous?.nonce ?? 0) + 1 }));
+    // Only when the archive or the wanted folder changes, not on every edit of the listing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [archive.path, startFolder]);
 
   useEffect(() => {
     if (!addMenuOpen) return;
@@ -152,6 +165,7 @@ export default function ArchiveExplorer({ archive, draft, dragging, onExtract, o
         source={source}
         resetKey={draft ? "draft" : archive.path}
         emptyMessage={draft?.emptyMessage}
+        loadingMessage={loadingMessage}
         footer={draft?.settings}
         onRouteChange={onRouteChange}
         onSelectionChange={onSelectionChange}

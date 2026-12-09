@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { isTauri } from "@tauri-apps/api/core";
+// The version shown in the About dialog comes from package.json, which is bumped with each release.
+import packageInfo from "../package.json";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import ActivityBar from "@silk-studio/workbench/components/layout/ActivityBar/index.ts";
 import type { ActivityViewContribution } from "@silk-studio/workbench/services/view/viewService.ts";
@@ -37,7 +39,7 @@ import { ViewService } from "@silk-studio/workbench/services/view/viewService.ts
 import { LayoutService } from "@silk-studio/workbench/services/layout/layoutService.ts";
 import RenameDialog from "./components/RenameDialog";
 import { siblingNames } from "./archiveSource";
-import { usePendingChanges } from "./pendingChanges";
+import { usePendingChanges, type PendingState } from "./pendingChanges";
 import CommandBar from "./components/CommandBar";
 import { ExtractDialog, useExtraction } from "./components/ExtractDialog";
 import { useCompressionDraft } from "./components/useCompressionDraft";
@@ -87,9 +89,11 @@ function formatElapsedTime(elapsedMs: number): string {
  * item (opening it, the virus scanner, its header), so the two shares are averaged: by bytes alone
  * thousands of small files would show hardly any progress.
  */
-function compressionShare(progress: CreateProgress): number {
+function compressionShare(progress: CreateProgress, folders: number): number {
   const bytes = progress.totalBytes > 0 ? progress.completedBytes / progress.totalBytes : null;
-  const items = progress.totalEntries > 0 ? progress.completedEntries / progress.totalEntries : null;
+  // Folders count as done from the start, so only the files make up the item share (it starts at 0).
+  const files = progress.totalEntries - folders;
+  const items = files > 0 ? Math.max(0, progress.completedEntries - folders) / files : null;
   if (bytes === null) return items ?? 0;
   if (items === null) return bytes;
   return (bytes + items) / 2;
@@ -131,6 +135,12 @@ function App() {
   const [completedArchive, setCompletedArchive] = useState<(CreateResult & { elapsedMs: number }) | null>(null);
   const [archive, setArchive] = useState<ArchiveListing | null>(null);
   const [loading, setLoading] = useState(false);
+  // True until the launch request is read, and while a file given on the command line is being opened:
+  // the empty "new archive" screen is not drawn meanwhile, so the window goes straight to the file.
+  const [launching, setLaunching] = useState(true);
+  const launchOpenRef = useRef(false);
+  /** The archive being read; its (empty) view is shown meanwhile so the window does not change layout. */
+  const [opening, setOpening] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [elevated, setElevated] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ entry: RenameEntry; siblings: string[]; inArchive: boolean } | null>(null);
@@ -138,8 +148,24 @@ function App() {
   const folderRef = useRef("");
   const selectedPathsRef = useRef<string[]>([]);
   const pending = usePendingChanges(archive);
+  const shownArchive: ArchiveListing | null = archive ?? (opening ? { path: opening, format: "", engine: "", entries: [], warnings: [] } : null);
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
+  // Archives left through back/forward are kept as they were (listing, unapplied edits, open folder),
+  // so coming back neither reads the file again nor loses the edits.
+  const visited = useRef(new Map<string, { archive: ArchiveListing; state: PendingState | null; folder: string }>());
+  const lastFolders = useRef(new Map<string, string>());
+  const [startFolder, setStartFolder] = useState("");
+  const rememberFolder = useCallback((archivePath: string, folder: string) => { lastFolders.current.set(archivePath, folder); }, []);
+  useEffect(() => {
+    if (!archive) return;
+    return () => {
+      visited.current.delete(archive.path);
+      visited.current.set(archive.path, { archive, state: pendingRef.current.snapshot(), folder: lastFolders.current.get(archive.path) ?? "" });
+      // Only the most recent few stay in memory; a big listing is large.
+      while (visited.current.size > 5) visited.current.delete(visited.current.keys().next().value as string);
+    };
+  }, [archive]);
   // Edit commands act on the opened archive, or on the new archive while none is open.
   const activeRef = useRef(pending);
   activeRef.current = archive ? pending : draft.pending;
@@ -191,7 +217,10 @@ function App() {
     const uri = page ? `zip:page:${page}` : archive ? `zip:archive:${archive.path}` : "zip:create";
     if ((HistoryService.current()?.uri ?? "zip:create") === uri) return;
     const name = archive?.path.split(/[\/]/).pop() ?? "";
-    HistoryService.push({ uri, label: page === "settings" ? tr("설정") : page === "keybindings" ? tr("키보드 단축키") : archive ? name : tr("새 압축 만들기") });
+    // A file opened at start replaces the first screen instead of leaving "new archive" behind it.
+    const record = archive && launchOpenRef.current ? (location: Parameters<typeof HistoryService.push>[0]) => HistoryService.replace(location) : (location: Parameters<typeof HistoryService.push>[0]) => HistoryService.push(location);
+    if (archive) launchOpenRef.current = false;
+    record({ uri, label: page === "settings" ? tr("설정") : page === "keybindings" ? tr("키보드 단축키") : archive ? name : tr("새 압축 만들기") });
   }, [archive, page]);
 
   // Suppress the browser's own context menu; text fields keep it for copy/paste.
@@ -265,15 +294,17 @@ function App() {
       if (!(await confirmDiscard())) return;
       busy.current = true;
       try {
+        setOpening(path);
         setLoading(true);
         setError(null);
         const result = await listArchive(path);
         if (!disposed) setArchive(result);
       } catch (reason) {
+        launchOpenRef.current = false;
         if (!disposed) setError(String(reason));
       } finally {
         busy.current = false;
-        if (!disposed) setLoading(false);
+        if (!disposed) { setLoading(false); setOpening(null); }
       }
     };
     openPathRef.current = openPath;
@@ -296,6 +327,7 @@ function App() {
         const path = await open({ multiple: false, directory: false, filters: ARCHIVE_FILE_FILTERS });
         if (disposed || !path || Array.isArray(path)) return;
         if (!(await confirmDiscard())) return;
+        setOpening(path);
         setLoading(true);
         setError(null);
         const result = await listArchive(path);
@@ -304,7 +336,7 @@ function App() {
         if (!disposed) setError(String(reason));
       } finally {
         busy.current = false;
-        if (!disposed) setLoading(false);
+        if (!disposed) { setLoading(false); setOpening(null); }
       }
     };
     const newArchive = async () => {
@@ -487,7 +519,18 @@ function App() {
       if (uri.startsWith("zip:page:")) { setPage(uri.slice("zip:page:".length) as ZipPage); return; }
       const path = uri.slice("zip:archive:".length);
       if (createDraft.current.archive?.path === path) { setPage(null); return; }
+      const kept = visited.current.get(path);
+      if (kept) {
+        if (kept.state) pendingRef.current.restore(kept.state);
+        setStartFolder(kept.folder);
+        setError(null);
+        setArchive(kept.archive);
+        setPage(null);
+        return;
+      }
+      setStartFolder("");
       try {
+        setOpening(path);
         setLoading(true);
         setError(null);
         const result = await listArchive(path);
@@ -497,6 +540,7 @@ function App() {
         setError(String(reason));
       } finally {
         setLoading(false);
+        setOpening(null);
       }
     };
     const stopHistory = HistoryService.onDidChange(() => { void restoreLocation(); });
@@ -648,8 +692,12 @@ function App() {
           : Number(splitSize);
       const splitSizeBytes = splitSizeMb === null ? null : splitSizeMb * 1024 * 1024;
       const inputEntrySizes = draft.entries.map((entry) => entry.directory ? 0 : entry.size ?? 0);
+      // Items added a moment ago keep the size and time read then, so the engine does not read them again.
+      const knownStats = draft.entries.map((entry) => entry.sourcePath && entry.scannedAt !== undefined && entry.scannedModified !== undefined && Date.now() - entry.scannedAt < 120_000
+        ? { size: entry.directory ? 0 : entry.size ?? 0, modified: entry.scannedModified, directory: entry.directory }
+        : null);
       const compressionStartedAt = performance.now();
-      const result = await createArchive(operationId, draft.entries, inputEntrySizes, destination, format, compressionLevel, (format === "zip" || format === "7z") ? password : "", (format === "zip" || format === "7z") ? splitSizeBytes : null, (progress) => {
+      const result = await createArchive(operationId, draft.entries, knownStats, inputEntrySizes, destination, format, compressionLevel, (format === "zip" || format === "7z") ? password : "", (format === "zip" || format === "7z") ? splitSizeBytes : null, (progress) => {
         progressDiagnostics.receivedCount += 1;
         progressDiagnostics.lastMessageAt = performance.now();
         progressDiagnostics.latest = {
@@ -800,11 +848,13 @@ function App() {
   // effect (development) would lose it.
   useEffect(() => {
     void takeLaunchRequest().then(async (request) => {
-      if (!request) return;
+      if (!request) { setLaunching(false); return; }
       const { action, paths } = request;
+      if (action !== "open") setLaunching(false);
       // Never stay invisible: if no dialog has appeared after a while, show the window anyway.
       const showLater = () => window.setTimeout(() => { void showJobWindow(); }, 3000);
-      if (action !== "extract-dialog") showLater();
+      // Opening a file shows the reading message and waits as long as it takes; no timer is needed.
+      if (action !== "extract-dialog" && action !== "open") showLater();
       if (action === "extract-here" || action === "extract-folder" || action === "compress-zip" || action === "compress-7z" || action === "compress-each") setQuickMode(true);
       if (action === "compress-each") {
         // One archive per selected item: start with the first, the rest follow one by one.
@@ -814,7 +864,12 @@ function App() {
         setQuickCompress({ paths: [paths[0]], extension: "zip" });
         return;
       }
-      if (action === "open") { await openPathRef.current(paths[0]); return; }
+      if (action === "open") {
+        launchOpenRef.current = true;
+        // The flag is cleared by the history effect once the archive shows (state is applied after this resolves).
+        try { await openPathRef.current(paths[0]); } finally { setLaunching(false); }
+        return;
+      }
       if (action === "extract-dialog") {
         setQuickMode(true);
         // On Windows the folder dialog opened with the process, before this page; elsewhere it opens now.
@@ -835,7 +890,7 @@ function App() {
         if (!await addLaunchPaths(paths)) return;
         if (action !== "compress-dialog") setQuickCompress({ paths, extension: action === "compress-7z" ? "7z" : "zip" });
       }
-    }).catch((reason) => { console.warn("[silkZip.launch] 시작 요청 처리 실패:", reason); void showJobWindow(); });
+    }).catch((reason) => { console.warn("[silkZip.launch] 시작 요청 처리 실패:", reason); setLaunching(false); void showJobWindow(); });
   }, []);
   const cancelCompression = async () => {
     const operationId = activeCreateId.current;
@@ -878,7 +933,7 @@ function App() {
       ? 0
       : compressionProgress.phase === "finalizing"
       ? 100
-      : Math.min(99, Math.floor(compressionShare(compressionProgress) * 100))
+      : Math.min(99, Math.floor(compressionShare(compressionProgress, draft.entries.filter((entry) => entry.directory).length) * 100))
     : 0;
 
   const settingsPanel = (
@@ -922,9 +977,9 @@ function App() {
         <div className="zip-workbench__main">
           {page === "settings" ? <ZipSettingsPage /> : page === "keybindings" ? <ZipKeybindingsPage /> : <>
           {elevated && !archive ? <div className="zip-message" role="note">{tr("관리자 권한으로 실행 중이라 일반 탐색기에서 이 창으로 파일을 끌어놓을 수 없습니다(끌 때 금지 표시가 나옵니다). 탐색기도 관리자 권한으로 실행하거나 '추가' 버튼을 사용하세요.")}</div> : null}
-          {loading ? <div className="zip-message" role="status">{tr("압축 파일을 읽고 있습니다…")}</div> : null}
+          {loading && !(shownArchive && !archive) ? <div className="zip-message" role="status">{tr("압축 파일을 읽고 있습니다…")}</div> : null}
           {error ? <div className="zip-message zip-message--error" role="alert">{trError(error)}</div> : null}
-          {archive ? <ArchiveExplorer archive={pending.view ?? archive} folderRef={folderRef} selectedPathsRef={selectedPathsRef} editor={{ canEdit: pending.editable, addFiles: () => { void addFiles(); }, addFolder: () => { void addFolder(); }, newFolder: (folder) => setFolderPrompt({ folder, siblings: siblingNames(pending.view ?? archive, `${folder ? `${folder}/` : ""}x`) }), remove: (paths) => pending.remove(paths), pendingCount: pending.count, apply: applyPending, discard: pending.discard }} onExtract={(target, entries) => { void extractionController.start(archive.path, target, entries); }} onTest={() => { void extractionController.startTest(archive.path); }} onRename={(entry) => setRenameTarget({ entry, siblings: siblingNames(archive, entry.path), inArchive: true })} selectionRef={archiveSelection} /> : <ArchiveExplorer archive={draft.view} dragging={dragActive} folderRef={folderRef} selectedPathsRef={selectedPathsRef} editor={{ canEdit: true, addFiles: () => { void addFiles(); }, addFolder: () => { void addFolder(); }, newFolder: (folder) => setFolderPrompt({ folder, siblings: siblingNames(draft.view, `${folder ? `${folder}/` : ""}x`) }), remove: (paths) => draft.pending.remove(paths), pendingCount: 0, apply: () => {}, discard: () => {} }} onExtract={() => {}} onTest={() => {}} onRename={() => {}} selectionRef={archiveSelection} draft={{ title: tr("새 압축"), subtitle: tr("파일이나 폴더를 추가하고 압축 설정을 지정하세요."), emptyMessage: <><strong>{tr("파일이나 폴더를 여기로 끌어오세요")}</strong>{tr("또는 추가를 눌러 선택")}</>, action: { label: compressionProgress ? tr("압축 중…") : tr("압축 시작"), disabled: files.length === 0 || draft.scanning || compressionProgress !== null, onClick: () => { void prepareCompression(); } }, settings: settingsPanel }} />}
+          {launching && !shownArchive ? null : shownArchive ? <ArchiveExplorer archive={pending.view ?? shownArchive} loadingMessage={archive ? undefined : tr("압축 파일을 읽고 있습니다…")} startFolder={startFolder} onFolderChange={rememberFolder} folderRef={folderRef} selectedPathsRef={selectedPathsRef} editor={{ canEdit: pending.editable, addFiles: () => { void addFiles(); }, addFolder: () => { void addFolder(); }, newFolder: (folder) => setFolderPrompt({ folder, siblings: siblingNames(pending.view ?? shownArchive, `${folder ? `${folder}/` : ""}x`) }), remove: (paths) => pending.remove(paths), pendingCount: pending.count, apply: applyPending, discard: pending.discard }} onExtract={(target, entries) => { void extractionController.start(shownArchive.path, target, entries); }} onTest={() => { void extractionController.startTest(shownArchive.path); }} onRename={(entry) => setRenameTarget({ entry, siblings: siblingNames(shownArchive, entry.path), inArchive: true })} selectionRef={archiveSelection} /> : <ArchiveExplorer archive={draft.view} dragging={dragActive} folderRef={folderRef} selectedPathsRef={selectedPathsRef} editor={{ canEdit: true, addFiles: () => { void addFiles(); }, addFolder: () => { void addFolder(); }, newFolder: (folder) => setFolderPrompt({ folder, siblings: siblingNames(draft.view, `${folder ? `${folder}/` : ""}x`) }), remove: (paths) => draft.pending.remove(paths), pendingCount: 0, apply: () => {}, discard: () => {} }} onExtract={() => {}} onTest={() => {}} onRename={() => {}} selectionRef={archiveSelection} draft={{ title: tr("새 압축"), subtitle: tr("파일이나 폴더를 추가하고 압축 설정을 지정하세요."), emptyMessage: <><strong>{tr("파일이나 폴더를 여기로 끌어오세요")}</strong>{tr("또는 추가를 눌러 선택")}</>, action: { label: compressionProgress ? tr("압축 중…") : tr("압축 시작"), disabled: files.length === 0 || draft.scanning || compressionProgress !== null, onClick: () => { void prepareCompression(); } }, settings: settingsPanel }} />}
           </>}
         </div>
       </div>
@@ -980,7 +1035,7 @@ function App() {
       }} /> : null}
       <CommandPalette />
       <ConfirmDialog />
-      <AboutDialog appName="Silk Zip" appVersion="1.1.1" fetchRuntimeInfo={false} showDatabaseRuntimeInfo={false} showLogFolderAction={false} showAiCallLogAction={false} extraAction={{ label: tr("오픈 소스 라이선스"), onClick: () => setLicensesOpen(true) }} />
+      <AboutDialog appName="Silk Zip" appVersion={packageInfo.version} fetchRuntimeInfo={false} showDatabaseRuntimeInfo={false} showLogFolderAction={false} showAiCallLogAction={false} extraAction={{ label: tr("오픈 소스 라이선스"), onClick: () => setLicensesOpen(true) }} />
       {licensesOpen ? <LicensesDialog onClose={closeLicenses} /> : null}
       <ExtractDialog controller={extractionController} />
     </main>

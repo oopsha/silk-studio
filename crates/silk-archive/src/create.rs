@@ -148,8 +148,26 @@ pub struct CreateResult {
 struct SourceEntry {
     path: PathBuf,
     archive_path: String,
-    metadata: Option<Metadata>,
+    size: u64,
+    /// Modification time in seconds since the Unix epoch.
+    modified: i64,
     directory: bool,
+}
+
+/// What the caller already knows about an input (from its own scan), so it is not read again.
+#[derive(Debug, Clone, Copy)]
+pub struct KnownStat {
+    pub size: u64,
+    pub modified: i64,
+    pub directory: bool,
+}
+
+fn modified_seconds(metadata: &Metadata) -> i64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |value| value.as_secs().min(i64::MAX as u64) as i64)
 }
 
 struct TemporaryOutput(PathBuf);
@@ -197,7 +215,8 @@ fn push_source(
     entries.push(SourceEntry {
         path,
         archive_path: name,
-        metadata: Some(metadata),
+        size: metadata.len(),
+        modified: modified_seconds(&metadata),
         directory,
     });
     Ok(())
@@ -1355,16 +1374,11 @@ fn create_with_7zip_sdk<F: FnMut(CreateProgress)>(
         .iter()
         .enumerate()
         .map(|(index, source)| {
-            let modified_seconds = source
-                .metadata
-                .as_ref()
-                .and_then(|metadata| metadata.modified().ok())
-                .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |value| value.as_secs().min(i64::MAX as u64) as i64);
+            let modified_seconds = source.modified;
             SdkInput {
                 source_path: source_paths[index].as_ptr(),
                 archive_path: archive_paths[index].as_ptr(),
-                size: source.metadata.as_ref().map_or(0, Metadata::len),
+                size: source.size,
                 modified_seconds,
                 is_directory: c_int::from(source.directory),
             }
@@ -1437,7 +1451,7 @@ fn create_with_7zip_sdk<F: FnMut(CreateProgress)>(
         if fs::metadata(&source.path)
             .map_err(|error| error.to_string())?
             .len()
-            != source.metadata.as_ref().map_or(0, Metadata::len)
+            != source.size
         {
             return Err(format!(
                 "압축 중 파일 크기가 변경되었습니다: {}",
@@ -1479,7 +1493,7 @@ fn write_split_zip<F: FnMut(CreateProgress)>(
         if fs::metadata(&source.path)
             .map_err(|error| error.to_string())?
             .len()
-            != source.metadata.as_ref().map_or(0, Metadata::len)
+            != source.size
         {
             return Err(format!(
                 "압축 중 파일 크기가 변경되었습니다: {}",
@@ -1623,7 +1637,7 @@ fn write_split_seven_zip<F: FnMut(CreateProgress)>(
         if fs::metadata(&source.path)
             .map_err(|error| error.to_string())?
             .len()
-            != source.metadata.as_ref().map_or(0, Metadata::len)
+            != source.size
         {
             return Err(format!(
                 "압축 중 파일 크기가 변경되었습니다: {}",
@@ -1780,14 +1794,15 @@ pub fn create_zip_entries_with_diagnostics<F: FnMut(CreateProgress)>(
 /// the virus scanner. Meanwhile a "preparing" progress says how many have been read.
 fn read_all_metadata<F: FnMut(CreateProgress)>(
     inputs: &[CreateInput],
+    known: Option<&[Option<KnownStat>]>,
     cancelled: &AtomicBool,
     on_progress: &mut F,
-) -> Result<Vec<Result<Option<Metadata>, String>>, String> {
+) -> Result<Vec<Result<Option<KnownStat>, String>>, String> {
     const CHUNK: usize = 256;
     let threads = std::thread::available_parallelism().map_or(4, |count| count.get()).clamp(2, 8);
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
-    let mut results: Vec<Result<Option<Metadata>, String>> = Vec::with_capacity(inputs.len());
+    let mut results: Vec<Result<Option<KnownStat>, String>> = Vec::with_capacity(inputs.len());
     std::thread::scope(|scope| {
         let workers = (0..threads)
             .map(|_| {
@@ -1800,12 +1815,26 @@ fn read_all_metadata<F: FnMut(CreateProgress)>(
                         }
                         let end = (start + CHUNK).min(inputs.len());
                         for (index, input) in inputs[start..end].iter().enumerate() {
-                            let metadata = input
-                                .source_path
-                                .as_ref()
-                                .map(|path| fs::metadata(path).map_err(|error| format!("{}: {error}", path.display())))
-                                .transpose();
-                            read.push((start + index, metadata));
+                            let stat = match known.and_then(|list| list.get(start + index).copied().flatten()) {
+                                Some(stat) => Ok(input.source_path.as_ref().map(|_| stat)),
+                                None => input
+                                    .source_path
+                                    .as_ref()
+                                    .map(|path| {
+                                        let metadata = fs::metadata(path)
+                                            .map_err(|error| format!("{}: {error}", path.display()))?;
+                                        if !metadata.is_dir() && !metadata.is_file() {
+                                            return Err("일반 파일과 폴더만 압축할 수 있습니다.".to_string());
+                                        }
+                                        Ok(KnownStat {
+                                            size: metadata.len(),
+                                            modified: modified_seconds(&metadata),
+                                            directory: metadata.is_dir(),
+                                        })
+                                    })
+                                    .transpose(),
+                            };
+                            read.push((start + index, stat));
                         }
                         done.fetch_add(end - start, Ordering::Relaxed);
                     }
@@ -1849,6 +1878,26 @@ pub fn create_archive_entries<F: FnMut(CreateProgress)>(
     password: Option<&str>,
     split_size: Option<u64>,
     cancelled: &Arc<AtomicBool>,
+    on_progress: F,
+    diagnostics: Option<&mut ZipDiagnostics>,
+) -> Result<CreateResult, String> {
+    create_archive_entries_known(
+        format, inputs, None, output_path, compression_level, password, split_size, cancelled,
+        on_progress, diagnostics,
+    )
+}
+
+/// Like `create_archive_entries`, but `known[i]` (when given and `Some`) is the size, time and kind of
+/// `inputs[i]` the caller already read, so the files are not looked at a second time.
+pub fn create_archive_entries_known<F: FnMut(CreateProgress)>(
+    format: ArchiveFormat,
+    inputs: &[CreateInput],
+    known: Option<&[Option<KnownStat>]>,
+    output_path: &Path,
+    compression_level: u8,
+    password: Option<&str>,
+    split_size: Option<u64>,
+    cancelled: &Arc<AtomicBool>,
     mut on_progress: F,
     mut diagnostics: Option<&mut ZipDiagnostics>,
 ) -> Result<CreateResult, String> {
@@ -1856,7 +1905,7 @@ pub fn create_archive_entries<F: FnMut(CreateProgress)>(
     if let Some(diagnostics) = diagnostics.as_mut() {
         **diagnostics = ZipDiagnostics::default();
     }
-    let mut metadata_list = read_all_metadata(inputs, cancelled, &mut on_progress)?.into_iter();
+    let mut metadata_list = read_all_metadata(inputs, known, cancelled, &mut on_progress)?.into_iter();
     let mut sources = Vec::new();
     let mut names = HashSet::new();
     for input in inputs {
@@ -1877,11 +1926,8 @@ pub fn create_archive_entries<F: FnMut(CreateProgress)>(
                 "압축 항목이 중복되거나 최대 개수를 초과합니다: {name}"
             ));
         }
-        let metadata = metadata_list.next().ok_or("입력 항목을 읽지 못했습니다.")??;
-        if metadata.as_ref().is_some_and(|value| !value.is_dir() && !value.is_file()) {
-            return Err("일반 파일과 폴더만 압축할 수 있습니다.".into());
-        }
-        let directory = metadata.as_ref().is_none_or(Metadata::is_dir);
+        let stat = metadata_list.next().ok_or("입력 항목을 읽지 못했습니다.")??;
+        let directory = stat.is_none_or(|value| value.directory);
         sources.push(SourceEntry {
             path: input.source_path.clone().unwrap_or_default(),
             archive_path: if directory {
@@ -1889,7 +1935,8 @@ pub fn create_archive_entries<F: FnMut(CreateProgress)>(
             } else {
                 name.into()
             },
-            metadata,
+            size: stat.map_or(0, |value| value.size),
+            modified: stat.map_or(0, |value| value.modified),
             directory,
         });
     }
@@ -1992,12 +2039,7 @@ fn write_gzip<F: FnMut(CreateProgress)>(
     if format == ArchiveFormat::Gz {
         let source = &sources[0];
         let name = source.archive_path.rsplit('/').next().unwrap_or(&source.archive_path);
-        let modified_seconds = source
-            .metadata
-            .as_ref()
-            .and_then(|metadata| metadata.modified().ok())
-            .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |value| value.as_secs().min(i64::MAX as u64) as i64);
+        let modified_seconds = source.modified;
         gzip_file(
             &source.path,
             &temporary,
@@ -2009,7 +2051,7 @@ fn write_gzip<F: FnMut(CreateProgress)>(
             &mut on_progress,
         )?;
         if fs::metadata(&source.path).map_err(|error| error.to_string())?.len()
-            != source.metadata.as_ref().map_or(0, Metadata::len)
+            != source.size
         {
             return Err(format!(
                 "압축 중 파일 크기가 변경되었습니다: {}",
@@ -2176,7 +2218,7 @@ fn write_archive<F: FnMut(CreateProgress)>(
         .iter()
         .filter(|source| !source.directory)
         .try_fold(0u64, |total, source| {
-            total.checked_add(source.metadata.as_ref().map_or(0, Metadata::len))
+            total.checked_add(source.size)
         })
         .ok_or("압축할 전체 파일 크기가 너무 큽니다.")?;
     on_progress(CreateProgress {

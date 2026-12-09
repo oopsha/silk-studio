@@ -7,7 +7,7 @@ export type ArchiveListing = {
   entries: {
     path: string; size: number | null; directory: boolean; encrypted: boolean; status?: "added" | "renamed"; sourcePath?: string | null;
     /** Details read from the archive; absent when the format does not provide them. */
-    packedSize?: number; modified?: number; crc?: number; method?: string; encryption?: string; attributes?: number;
+    packedSize?: number; modified?: number; scannedAt?: number; scannedModified?: number; crc?: number; method?: string; encryption?: string; attributes?: number;
   }[];
   warnings: string[];
 };
@@ -29,6 +29,8 @@ export function listArchive(path: string): Promise<ArchiveListing> {
 export function createArchive(
   operationId: string,
   inputs: { sourcePath: string | null; archivePath: string }[],
+  /** Size, time and kind read when each input was added (null = read again), same order as `inputs`. */
+  knownStats: ({ size: number; modified: number; directory: boolean } | null)[],
   inputEntrySizes: number[],
   outputPath: string,
   format: string,
@@ -42,6 +44,7 @@ export function createArchive(
   return invoke("archive_create", {
     operationId,
     inputs,
+    knownStats,
     inputEntrySizes,
     outputPath,
     format,

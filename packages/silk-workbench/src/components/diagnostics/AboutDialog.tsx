@@ -18,6 +18,7 @@ import "./AboutDialog.css";
 type AboutDialogProps = {
   appName?: string;
   appVersion?: string;
+  /** Reads the runtime details (Tauri, OS, ...); when off, the rows that would only say "unknown" are left out. */
   fetchRuntimeInfo?: boolean;
   showDatabaseRuntimeInfo?: boolean;
   showLogFolderAction?: boolean;
@@ -145,10 +146,12 @@ function AboutDialog({
               <dt>{t("workbench.about.version")}</dt>
               <dd>{appVersion}</dd>
             </div>
-            <div>
-              <dt>{t("workbench.about.tauri")}</dt>
-              <dd>{loading ? "…" : tauriVersion}</dd>
-            </div>
+            {fetchRuntimeInfo ? (
+              <div>
+                <dt>{t("workbench.about.tauri")}</dt>
+                <dd>{loading ? "…" : tauriVersion}</dd>
+              </div>
+            ) : null}
             {showDatabaseRuntimeInfo ? (
               <>
                 <div>
@@ -161,14 +164,16 @@ function AboutDialog({
                 </div>
               </>
             ) : null}
-            <div>
-              <dt>{t("workbench.about.os")}</dt>
-              <dd>
-                {loading
-                  ? "…"
-                  : `${runtime?.os ?? t("workbench.about.unknown")} / ${runtime?.arch ?? t("workbench.about.unknown")}`}
-              </dd>
-            </div>
+            {fetchRuntimeInfo ? (
+              <div>
+                <dt>{t("workbench.about.os")}</dt>
+                <dd>
+                  {loading
+                    ? "…"
+                    : `${runtime?.os ?? t("workbench.about.unknown")} / ${runtime?.arch ?? t("workbench.about.unknown")}`}
+                </dd>
+              </div>
+            ) : null}
             {showDatabaseRuntimeInfo ? (
               <div>
                 <dt>{t("workbench.about.logFile")}</dt>

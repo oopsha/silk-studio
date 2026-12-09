@@ -339,12 +339,22 @@ pub async fn archive_repair(
     result?
 }
 
+/// Size, time and kind of an input that the page already read while adding it.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownStatInput {
+    pub size: u64,
+    pub modified: i64,
+    pub directory: bool,
+}
+
 #[tauri::command]
 pub async fn archive_create(
     app: AppHandle,
     tasks: State<'_, CreateTasks>,
     operation_id: String,
     inputs: Vec<silk_archive::CreateInput>,
+    known_stats: Vec<Option<KnownStatInput>>,
     input_entry_sizes: Vec<u64>,
     output_path: String,
     format: silk_archive::ArchiveFormat,
@@ -475,9 +485,14 @@ pub async fn archive_create(
         let mut last_logged_completed_entries = 0_usize;
         let mut entry_progress_events = Vec::new();
         let mut diagnostics = silk_archive::ZipDiagnostics::default();
-        let result = silk_archive::create_archive_entries(
+        let known: Vec<Option<silk_archive::KnownStat>> = known_stats
+            .iter()
+            .map(|stat| stat.map(|stat| silk_archive::KnownStat { size: stat.size, modified: stat.modified, directory: stat.directory }))
+            .collect();
+        let result = silk_archive::create_archive_entries_known(
             format,
             &inputs,
+            Some(&known),
             &output,
             compression_level,
             password.as_deref(),
