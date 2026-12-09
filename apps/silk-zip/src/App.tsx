@@ -82,6 +82,19 @@ function formatElapsedTime(elapsedMs: number): string {
   return minutes > 0 ? tr("{0}분 {1}초", minutes, seconds) : tr("{0}초", seconds);
 }
 
+/**
+ * How far a compression is, from 0 to 1. The time goes partly into the bytes and partly into each
+ * item (opening it, the virus scanner, its header), so the two shares are averaged: by bytes alone
+ * thousands of small files would show hardly any progress.
+ */
+function compressionShare(progress: CreateProgress): number {
+  const bytes = progress.totalBytes > 0 ? progress.completedBytes / progress.totalBytes : null;
+  const items = progress.totalEntries > 0 ? progress.completedEntries / progress.totalEntries : null;
+  if (bytes === null) return items ?? 0;
+  if (items === null) return bytes;
+  return (bytes + items) / 2;
+}
+
 function App() {
   // Re-renders everything when the display language changes.
   const { locale } = useI18n();
@@ -589,7 +602,10 @@ function App() {
     activeCreateId.current = operationId;
     setCancelRequested(false);
     setCompressionError(null);
-    setCompressionProgress({ phase: "writing", completedBytes: 0, totalBytes: draft.entries.reduce((total, entry) => total + (entry.size ?? 0), 0), completedEntries: 0, totalEntries: files.length });
+    setQuickPreparing(false);
+    // Starts as "preparing": the engine reads the files' details first, so the dialog does not
+    // flip from "compressing" back to "checking" a moment later.
+    setCompressionProgress({ phase: "preparing", completedBytes: 0, totalBytes: draft.entries.reduce((total, entry) => total + (entry.size ?? 0), 0), completedEntries: 0, totalEntries: files.length });
     setPreparationMessage("");
     const compressionLevel = compressionMethod === "fast" ? 1 : compressionMethod === "maximum" ? 9 : 6;
     const progressDiagnostics = {
@@ -716,6 +732,9 @@ function App() {
   // Quick mode (a one-shot Explorer job): only the progress/result dialog shows, and the app
   // quits once that dialog has been dismissed.
   const [quickMode, setQuickMode] = useState(false);
+  // A quick compression is reading its files or choosing its name: the progress dialog shows
+  // already, so the job window is never empty and never closes between the steps.
+  const [quickPreparing, setQuickPreparing] = useState(false);
   const quickSeen = useRef(false);
   // "Compress each": the items still waiting after the one being compressed.
   const [eachQueue, setEachQueue] = useState<string[]>([]);
@@ -730,9 +749,9 @@ function App() {
     setCompletedArchive(null);
     draft.reset();
     setOutputConfirmed(false);
-    void draft.add([next]).then(() => setQuickCompress({ paths: [next], extension: "zip" }));
+    void addLaunchPaths([next]).then((added) => { if (added) setQuickCompress({ paths: [next], extension: "zip" }); });
   }, [eachRunning, eachQueue, completedArchive, compressionError]);
-  const quickDialogOpen = eachRunning || extractionController.state !== null ||compressionProgress !== null || completedArchive !== null || compressionError !== null;
+  const quickDialogOpen = eachRunning || quickPreparing || extractionController.state !== null || compressionProgress !== null || completedArchive !== null || compressionError !== null;
   // The job window starts hidden and appears with its first dialog already drawn.
   useEffect(() => {
     if (!quickMode || !quickDialogOpen) return;
@@ -752,7 +771,7 @@ function App() {
   const quickConflict = extractionController.state?.phase === "conflict";
   const quickSummary = extractionController.state?.phase === "done" && extractionController.state.kind === "batch";
   // Changes whenever a different dialog is drawn.
-  const quickView = `${extractionController.state?.phase ?? ""} ${compressionProgress !== null} ${completedArchive !== null} ${compressionError !== null}`;
+  const quickView = `${extractionController.state?.phase ?? ""} ${compressionProgress !== null || quickPreparing} ${completedArchive !== null} ${compressionError !== null}`;
   useEffect(() => {
     if (!quickMode) return;
     const appWindow = getCurrentWindow();
@@ -769,6 +788,13 @@ function App() {
     };
     void resize().catch(() => undefined);
   }, [quickMode, quickConflict, quickSummary, quickView]);
+  // Reading the chosen items can fail (no access, too many items): say so in the error dialog,
+  // or the job window would stay empty with nothing to close it.
+  const addLaunchPaths = async (paths: string[]) => {
+    setQuickPreparing(true);
+    try { await draft.add(paths); return true; }
+    catch (reason) { setCompressionError(String(reason)); setQuickPreparing(false); return false; }
+  };
   // Started from an Explorer/Finder menu: do what was asked with the given paths.
   // No cleanup flag: the request is handed out once, so dropping it when StrictMode re-runs the
   // effect (development) would lose it.
@@ -784,7 +810,7 @@ function App() {
         // One archive per selected item: start with the first, the rest follow one by one.
         setEachQueue(paths.slice(1));
         setEachRunning(true);
-        await draft.add([paths[0]]);
+        if (!await addLaunchPaths([paths[0]])) return;
         setQuickCompress({ paths: [paths[0]], extension: "zip" });
         return;
       }
@@ -806,7 +832,7 @@ function App() {
         return;
       }
       if (action === "compress-zip" || action === "compress-7z" || action === "compress-dialog") {
-        await draft.add(paths);
+        if (!await addLaunchPaths(paths)) return;
         if (action !== "compress-dialog") setQuickCompress({ paths, extension: action === "compress-7z" ? "7z" : "zip" });
       }
     }).catch((reason) => { console.warn("[silkZip.launch] 시작 요청 처리 실패:", reason); void showJobWindow(); });
@@ -844,16 +870,15 @@ function App() {
         { value: "normal", label: tr("보통") },
         { value: "maximum", label: tr("최대") },
       ];
+  // Every file has been read; the last ones are still being compressed and the archive written.
+  const compressionFinishing = compressionProgress?.phase === "writing" && compressionProgress.totalEntries > 0
+    && compressionProgress.completedEntries >= compressionProgress.totalEntries;
   const progressPercent = compressionProgress
     ? compressionProgress.phase === "preparing"
       ? 0
       : compressionProgress.phase === "finalizing"
       ? 100
-      : compressionProgress.totalBytes > 0
-        ? Math.min(99, Math.floor(compressionProgress.completedBytes / compressionProgress.totalBytes * 100))
-        : compressionProgress.totalEntries > 0
-          ? Math.min(99, Math.floor(compressionProgress.completedEntries / compressionProgress.totalEntries * 100))
-          : 0
+      : Math.min(99, Math.floor(compressionShare(compressionProgress) * 100))
     : 0;
 
   const settingsPanel = (
@@ -904,7 +929,28 @@ function App() {
         </div>
       </div>
       <div className="zip-status"><span>{archive?.engine ?? tr("압축 파일을 열려면 파일 메뉴 또는 Ctrl+O를 사용하세요.")}</span><span>{elevated ? <b className="zip-status__admin">{tr("관리자 권한")}</b> : null}Silk Studio</span></div>
-      {compressionProgress ? <div className="zip-operation-backdrop"><section className="zip-operation-dialog" role="dialog" aria-modal="true" aria-labelledby="zip-progress-title"><h2 id="zip-progress-title" data-tauri-drag-region>{tr("압축 중")}</h2><p>{cancelRequested ? tr("취소 요청을 처리하고 있습니다…") : compressionProgress.phase === "preparing" ? tr("압축할 파일을 확인하고 있습니다.") : tr("파일을 ZIP으로 압축하고 있습니다.")}</p><div className="zip-progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent}><div style={{ width: `${progressPercent}%` }} /></div><span className="zip-progress-detail">{progressPercent}% · {compressionProgress.completedEntries.toLocaleString()} / {compressionProgress.totalEntries.toLocaleString()}{tr("개 항목")}</span><footer><button className="zip-button" onClick={() => { void cancelCompression(); }} disabled={cancelRequested}>{cancelRequested ? tr("취소 중…") : tr("취소")}</button></footer></section></div> : null}
+      {compressionProgress || (quickMode && quickPreparing) ? (
+        <div className="workbench-confirm-dialog__backdrop" role="presentation">
+          <div className="workbench-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="zip-progress-title">
+            <header className="workbench-confirm-dialog__header" data-tauri-drag-region>
+              <h2 id="zip-progress-title">{tr("압축 중")}</h2>
+            </header>
+            <div className="workbench-confirm-dialog__body zip-extract-body">
+              <p>{cancelRequested ? tr("취소 요청을 처리하고 있습니다…") : !compressionProgress || compressionProgress.phase === "preparing" ? tr("압축할 파일을 확인하고 있습니다.") : compressionFinishing ? tr("압축 파일을 마무리하고 있습니다.") : tr("파일을 ZIP으로 압축하고 있습니다.")}</p>
+              <div className="zip-progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent}><div style={{ width: `${progressPercent}%` }} /></div>
+              <span className="zip-progress-detail">{compressionProgress?.phase === "preparing"
+                ? `${compressionProgress.completedEntries.toLocaleString()} / ${compressionProgress.totalEntries.toLocaleString()}${tr("개 항목 확인")}`
+                : compressionProgress
+                ? `${progressPercent}% · ${compressionProgress.completedEntries.toLocaleString()} / ${compressionProgress.totalEntries.toLocaleString()}${tr("개 항목")} · ${formatFileSize(compressionProgress.completedBytes)} / ${formatFileSize(compressionProgress.totalBytes)}`
+                : `${draft.scanned.toLocaleString()}${tr("개 항목 확인")}`}</span>
+            </div>
+            <footer className="workbench-confirm-dialog__footer">
+              {/* Reading the files cannot be stopped half-way; the one-shot job just ends. */}
+              <button type="button" className="workbench-confirm-dialog__button" onClick={() => { if (compressionProgress) void cancelCompression(); else void exitApp(); }} disabled={cancelRequested}>{cancelRequested ? tr("취소 중…") : tr("취소")}</button>
+            </footer>
+          </div>
+        </div>
+      ) : null}
       {compressionError ? <div className="zip-operation-backdrop"><section className="zip-operation-dialog zip-error-dialog" role="alertdialog" aria-modal="true" aria-labelledby="zip-error-title" aria-describedby="zip-error-message"><h2 id="zip-error-title" data-tauri-drag-region>{tr("압축 오류")}</h2><p id="zip-error-message">{trError(compressionError)}</p><footer><button className="zip-button primary" autoFocus onClick={() => setCompressionError(null)}>{tr("확인")}</button></footer></section></div> : null}
       {completedArchive ? (
         <div className="zip-operation-backdrop">

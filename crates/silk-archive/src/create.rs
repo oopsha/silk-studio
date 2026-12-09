@@ -7,7 +7,7 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
     time::{Instant, UNIX_EPOCH},
@@ -187,8 +187,8 @@ fn push_source(
     entries: &mut Vec<SourceEntry>,
     names: &mut HashSet<String>,
 ) -> Result<(), String> {
-    if entries.len() >= 100_000 {
-        return Err("압축할 항목이 최대 한도(10만 개)를 초과합니다.".into());
+    if entries.len() >= MAX_ENTRIES {
+        return Err("압축할 항목이 최대 한도(100만 개)를 초과합니다.".into());
     }
     let normalized = name.to_lowercase();
     if !names.insert(normalized) {
@@ -201,6 +201,38 @@ fn push_source(
         directory,
     });
     Ok(())
+}
+
+/// Most items one archive may hold when it is created.
+pub const MAX_ENTRIES: usize = 1_000_000;
+
+/// What a symbolic link or junction found inside a folder points to.
+pub enum LinkTarget {
+    File(Metadata),
+    /// `real` is the target folder's own path, to walk its contents.
+    Directory { real: PathBuf, metadata: Metadata },
+    /// Broken, not a plain file or folder, or it leads back into a folder being walked.
+    Skip,
+}
+
+/// Follows a link met while walking a folder, the way other archivers do: what it points to is
+/// stored as plain files and folders. `parent` is the real path of the folder holding the link and
+/// `earlier` the real paths of the folders that held the links followed to get there; a link to
+/// any of them (or above) would walk the same folders forever, so it is skipped.
+pub fn follow_link(link: &Path, parent: &Path, earlier: &[PathBuf]) -> LinkTarget {
+    let Ok(real) = fs::canonicalize(link) else {
+        return LinkTarget::Skip;
+    };
+    let Ok(metadata) = fs::metadata(&real) else {
+        return LinkTarget::Skip;
+    };
+    if metadata.is_file() {
+        return LinkTarget::File(metadata);
+    }
+    if !metadata.is_dir() || parent.starts_with(&real) || earlier.iter().any(|seen| seen.starts_with(&real)) {
+        return LinkTarget::Skip;
+    }
+    LinkTarget::Directory { real, metadata }
 }
 
 fn collect_directory(
@@ -219,8 +251,9 @@ fn collect_directory(
         entries,
         names,
     )?;
-    let mut pending = vec![(root.to_path_buf(), root_name)];
-    while let Some((directory, archive_directory)) = pending.pop() {
+    // (folder, its name in the archive, its real path, real paths of the folders holding the links followed)
+    let mut pending = vec![(root.to_path_buf(), root_name, root.to_path_buf(), std::rc::Rc::new(Vec::<PathBuf>::new()))];
+    while let Some((directory, archive_directory, real, earlier)) = pending.pop() {
         if cancelled.load(Ordering::Relaxed) {
             return Err("압축 작업이 취소되었습니다.".into());
         }
@@ -233,15 +266,24 @@ fn collect_directory(
             .collect::<Result<Vec<_>, _>>()?;
         children.sort();
         for child in children.into_iter().rev() {
-            let metadata = fs::symlink_metadata(&child).map_err(|error| error.to_string())?;
-            if metadata.file_type().is_symlink() {
-                return Err(format!(
-                    "심볼릭 링크는 현재 압축할 수 없습니다: {}",
-                    child.display()
-                ));
-            }
+            let mut metadata = fs::symlink_metadata(&child).map_err(|error| error.to_string())?;
             let child_name = entry_name(child.file_name().ok_or("파일 이름을 읽을 수 없습니다.")?)?;
             let name = format!("{archive_directory}/{child_name}");
+            let mut child_real = real.join(&child_name);
+            let mut child_earlier = earlier.clone();
+            if metadata.file_type().is_symlink() {
+                match follow_link(&child, &real, &earlier) {
+                    LinkTarget::File(target) => metadata = target,
+                    LinkTarget::Directory { real: target, metadata: target_metadata } => {
+                        metadata = target_metadata;
+                        child_real = target;
+                        let mut chain = (*earlier).clone();
+                        chain.push(real.clone());
+                        child_earlier = std::rc::Rc::new(chain);
+                    }
+                    LinkTarget::Skip => continue,
+                }
+            }
             if metadata.is_dir() {
                 push_source(
                     child.clone(),
@@ -251,7 +293,7 @@ fn collect_directory(
                     entries,
                     names,
                 )?;
-                pending.push((child, name));
+                pending.push((child, name, child_real, child_earlier));
             } else if metadata.is_file() {
                 push_source(child, name, metadata, false, entries, names)?;
             } else {
@@ -276,13 +318,6 @@ fn collect_sources(paths: &[PathBuf], cancelled: &AtomicBool) -> Result<Vec<Sour
         if cancelled.load(Ordering::Relaxed) {
             return Err("압축 작업이 취소되었습니다.".into());
         }
-        if fs::symlink_metadata(path)
-            .map_err(|error| error.to_string())?
-            .file_type()
-            .is_symlink()
-        {
-            return Err("심볼릭 링크는 현재 압축할 수 없습니다.".into());
-        }
         let canonical = fs::canonicalize(path).map_err(|error| {
             format!(
                 "입력 항목에 접근할 수 없습니다: {} ({error})",
@@ -292,13 +327,7 @@ fn collect_sources(paths: &[PathBuf], cancelled: &AtomicBool) -> Result<Vec<Sour
         if !sources.insert(canonical.clone()) {
             continue;
         }
-        let metadata = fs::symlink_metadata(&canonical).map_err(|error| error.to_string())?;
-        if metadata.file_type().is_symlink() {
-            return Err(format!(
-                "심볼릭 링크는 현재 압축할 수 없습니다: {}",
-                path.display()
-            ));
-        }
+        let metadata = fs::metadata(&canonical).map_err(|error| error.to_string())?;
         if metadata.is_dir() {
             collect_directory(&canonical, &mut entries, &mut names, cancelled)?;
         } else if metadata.is_file() {
@@ -1033,8 +1062,8 @@ fn convert_zip_to_pkware_split(
             return Err("ZIP 중앙 디렉터리 범위가 잘못되었습니다.".into());
         }
     }
-    if entries > 100_000 {
-        return Err("ZIP 항목이 지원 한도(10만 개)를 초과합니다.".into());
+    if entries > MAX_ENTRIES as u64 {
+        return Err("ZIP 항목이 지원 한도(100만 개)를 초과합니다.".into());
     }
     if cd_offset
         .checked_add(cd_size)
@@ -1746,6 +1775,70 @@ pub fn create_zip_entries_with_diagnostics<F: FnMut(CreateProgress)>(
     )
 }
 
+/// Reads the metadata (size, time, kind) of every input on several threads: one at a time, the
+/// tens of thousands of files of a large folder take many seconds, mostly waiting on the disk and
+/// the virus scanner. Meanwhile a "preparing" progress says how many have been read.
+fn read_all_metadata<F: FnMut(CreateProgress)>(
+    inputs: &[CreateInput],
+    cancelled: &AtomicBool,
+    on_progress: &mut F,
+) -> Result<Vec<Result<Option<Metadata>, String>>, String> {
+    const CHUNK: usize = 256;
+    let threads = std::thread::available_parallelism().map_or(4, |count| count.get()).clamp(2, 8);
+    let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
+    let mut results: Vec<Result<Option<Metadata>, String>> = Vec::with_capacity(inputs.len());
+    std::thread::scope(|scope| {
+        let workers = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut read = Vec::new();
+                    loop {
+                        let start = next.fetch_add(CHUNK, Ordering::Relaxed);
+                        if start >= inputs.len() || cancelled.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let end = (start + CHUNK).min(inputs.len());
+                        for (index, input) in inputs[start..end].iter().enumerate() {
+                            let metadata = input
+                                .source_path
+                                .as_ref()
+                                .map(|path| fs::metadata(path).map_err(|error| format!("{}: {error}", path.display())))
+                                .transpose();
+                            read.push((start + index, metadata));
+                        }
+                        done.fetch_add(end - start, Ordering::Relaxed);
+                    }
+                    read
+                })
+            })
+            .collect::<Vec<_>>();
+        while !workers.iter().all(|worker| worker.is_finished()) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            on_progress(CreateProgress {
+                phase: "preparing".into(),
+                completed_bytes: 0,
+                total_bytes: 0,
+                completed_entries: done.load(Ordering::Relaxed),
+                total_entries: inputs.len(),
+            });
+        }
+        let mut read = workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap_or_default())
+            .collect::<Vec<_>>();
+        read.sort_unstable_by_key(|(index, _)| *index);
+        results.extend(read.into_iter().map(|(_, metadata)| metadata));
+    });
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("압축 작업이 취소되었습니다.".into());
+    }
+    if results.len() != inputs.len() {
+        return Err("입력 항목을 읽지 못했습니다.".into());
+    }
+    Ok(results)
+}
+
 /// Create an archive of `format` from explicit entries. TAR stores data
 /// uncompressed and supports neither passwords nor splitting.
 pub fn create_archive_entries<F: FnMut(CreateProgress)>(
@@ -1756,13 +1849,14 @@ pub fn create_archive_entries<F: FnMut(CreateProgress)>(
     password: Option<&str>,
     split_size: Option<u64>,
     cancelled: &Arc<AtomicBool>,
-    on_progress: F,
+    mut on_progress: F,
     mut diagnostics: Option<&mut ZipDiagnostics>,
 ) -> Result<CreateResult, String> {
     crate::locale::ensure_utf8();
     if let Some(diagnostics) = diagnostics.as_mut() {
         **diagnostics = ZipDiagnostics::default();
     }
+    let mut metadata_list = read_all_metadata(inputs, cancelled, &mut on_progress)?.into_iter();
     let mut sources = Vec::new();
     let mut names = HashSet::new();
     for input in inputs {
@@ -1778,20 +1872,13 @@ pub fn create_archive_entries<F: FnMut(CreateProgress)>(
         {
             return Err("압축 내부 경로가 올바르지 않습니다.".into());
         }
-        if sources.len() >= 100_000 || !names.insert(name.to_lowercase()) {
+        if sources.len() >= MAX_ENTRIES || !names.insert(name.to_lowercase()) {
             return Err(format!(
                 "압축 항목이 중복되거나 최대 개수를 초과합니다: {name}"
             ));
         }
-        let metadata = input
-            .source_path
-            .as_ref()
-            .map(fs::symlink_metadata)
-            .transpose()
-            .map_err(|error| error.to_string())?;
-        if metadata.as_ref().is_some_and(|value| {
-            value.file_type().is_symlink() || (!value.is_dir() && !value.is_file())
-        }) {
+        let metadata = metadata_list.next().ok_or("입력 항목을 읽지 못했습니다.")??;
+        if metadata.as_ref().is_some_and(|value| !value.is_dir() && !value.is_file()) {
             return Err("일반 파일과 폴더만 압축할 수 있습니다.".into());
         }
         let directory = metadata.as_ref().is_none_or(Metadata::is_dir);

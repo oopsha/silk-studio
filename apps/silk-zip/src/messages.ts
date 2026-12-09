@@ -138,6 +138,8 @@ export const EN: Record<string, string> = {
   "압축할 파일을 확인하고 있습니다.": "Checking the files to compress.",
   "파일을 ZIP으로 압축하고 있습니다.": "Compressing the files.",
   "개 항목": " items",
+  "개 항목 확인": " items checked",
+  "압축 파일을 마무리하고 있습니다.": "Finishing the archive.",
   "취소 중…": "Cancelling…",
   "압축 오류": "Compression error",
   "압축 완료": "Compression complete",

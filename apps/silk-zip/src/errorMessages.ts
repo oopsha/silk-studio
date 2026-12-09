@@ -8,7 +8,7 @@ import { getActiveLocale } from "@silk-studio/workbench/platform/i18n/activeLoca
 const MESSAGES: Record<string, string> = {
   // Creating archives
   "UTF-8로 표현할 수 없는 파일 이름은 압축할 수 없습니다.": "File names that cannot be written in UTF-8 cannot be compressed.",
-  "압축할 항목이 최대 한도(10만 개)를 초과합니다.": "There are more items than the limit (100,000).",
+  "압축할 항목이 최대 한도(100만 개)를 초과합니다.": "There are more items than the limit (1,000,000).",
   "압축 항목 이름이 중복됩니다: {}": "Duplicate item name in the archive: {}",
   "폴더 이름을 읽을 수 없습니다.": "Could not read the folder name.",
   "압축 작업이 취소되었습니다.": "Compression was cancelled.",
@@ -169,7 +169,7 @@ const MESSAGES: Record<string, string> = {
   "클립보드를 사용하지 못했습니다: {}": "Could not use the clipboard: {}",
   "이 운영체제에서는 파일 클립보드를 지원하지 않습니다.": "The file clipboard is not supported on this operating system.",
   "항목 이름을 읽을 수 없습니다.": "Could not read an item name.",
-  "최대 10만 개 항목까지 추가할 수 있습니다.": "Up to 100,000 items can be added.",
+  "최대 100만 개 항목까지 추가할 수 있습니다.": "Up to 1,000,000 items can be added.",
   "일반 파일과 폴더만 추가할 수 있습니다.": "Only regular files and folders can be added.",
   "추가할 항목을 읽지 못했습니다.": "Could not read the items to add.",
   "파일 연결을 저장하지 못했습니다: {}": "Could not save the file associations: {}",
