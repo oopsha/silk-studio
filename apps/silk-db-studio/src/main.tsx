@@ -86,6 +86,23 @@ applyWorkbenchFonts();
 // affects the areas that had no menu at all.
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 
+// Block the webview's reload shortcuts in release builds (WebView2 on Windows, WKWebView on
+// macOS): a reload would drop open tabs, unsaved SQL and DB sessions. Dev builds keep them for
+// quick refreshes. Only `preventDefault` — app keybindings still see the event.
+if (!import.meta.env.DEV) {
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      const key = event.key.toLowerCase();
+      const isReload =
+        key === "f5" ||
+        ((event.ctrlKey || event.metaKey) && !event.altKey && key === "r");
+      if (isReload) event.preventDefault();
+    },
+    true,
+  );
+}
+
 // Hold blank Untitled until Hot Exit restore finishes (see startEditorSessionSync).
 EditorGroupsService.prepareSessionRestore();
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
