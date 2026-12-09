@@ -24,6 +24,9 @@ import { isEditablePlsqlKind, supportsPlsqlSourceEdit } from "./plsqlEditorServi
 import { registerPendingDdlSave } from "./pendingDdlSaveService";
 import { buildPlsqlSaveSql } from "./plsqlSaveSql";
 import { recordPlsqlSnapshotBestEffort } from "./plsqlSnapshotService";
+import { applyCompileResultsToTree, showCompileResultDialog } from "./invalidObjectCompileService";
+import type { ConnectionDriverId } from "./connectionTypes";
+import type { ConnectionCompileResult } from "@silk-studio/db-protocol";
 import { driverAutoCommitsDdl, supportsCompileDiagnostics } from "../sql/sqlDialect";
 
 export function getPlsqlCompileBlockedReason(tabId?: string): string | null {
@@ -74,7 +77,7 @@ export function getPlsqlCompileBlockedReason(tabId?: string): string | null {
 export async function reportPlsqlCompileDiagnostics(
   tabId: string,
   ref: PlsqlEditorRef,
-): Promise<void> {
+): Promise<ConnectionCompileResult | undefined> {
   PlsqlCompileStateService.setCompiling(tabId);
   clearPlsqlCompileMarkers();
   try {
@@ -96,6 +99,7 @@ export async function reportPlsqlCompileDiagnostics(
     } else {
       clearPlsqlCompileMarkers();
     }
+    return result;
   } catch (error) {
     const message = formatErrorMessage(
       error,
@@ -103,7 +107,39 @@ export async function reportPlsqlCompileDiagnostics(
     );
     PlsqlCompileStateService.setFailed(tabId, message);
     clearPlsqlCompileMarkers();
+    return undefined;
   }
+}
+
+/**
+ * After a PL/SQL save: on drivers with a compile step (Oracle) reads the diagnostics, patches just
+ * the saved object and its dependents in the Explorer and shows the same result dialog as the
+ * Explorer's "Recompile"; elsewhere reloads the schema (the save itself was the compile).
+ */
+export async function finishPlsqlSaveCompile(
+  tabId: string,
+  ref: PlsqlEditorRef,
+  driverId: ConnectionDriverId,
+): Promise<void> {
+  if (!supportsCompileDiagnostics(driverId)) {
+    await ConnectionTreeService.invalidateAndRefreshSchema(
+      ref.profileId,
+      ref.schemaName,
+      ref.catalogName ?? undefined,
+    );
+    PlsqlCompileStateService.clear(tabId);
+    return;
+  }
+  const result = await reportPlsqlCompileDiagnostics(tabId, ref);
+  const object = { name: ref.objectName, kind: ref.kind };
+  await applyCompileResultsToTree(
+    ref.profileId,
+    ref.schemaName,
+    object,
+    result ? [result] : [],
+    ref.catalogName,
+  );
+  if (result) showCompileResultDialog(object, [result]);
 }
 
 /**
@@ -206,26 +242,18 @@ export async function compileActivePlsqlObject(tabId?: string): Promise<void> {
   } else {
     await recordPlsqlSnapshotBestEffort(ref, savedContent, "compile");
     EditorService.markTabSaved(tab.id, savedUri, savedLabel);
-    AppNotificationService.show(tKey("app.plsql.saveSucceeded"), "success");
+    // With a compile step the result dialog reports the outcome instead.
+    if (!supportsCompileDiagnostics(saveDriverId)) {
+      AppNotificationService.show(tKey("app.plsql.saveSucceeded"), "success");
+    }
   }
-
-  await ConnectionTreeService.invalidateAndRefreshSchema(
-    ref.profileId,
-    ref.schemaName,
-    ref.catalogName ?? undefined,
-  );
 
   if (warnings.length > 0) {
     AppNotificationService.show(warnings.join(" "), "info");
   }
 
-  if (supportsCompileDiagnostics(saveDriverId)) {
-    await reportPlsqlCompileDiagnostics(tab.id, ref);
-  } else {
-    // Non-Oracle drivers have no separate compile step (the push above already *is* the
-    // "compile") and never call setResult/setFailed past this point, so the "compiling" status
-    // set at the top of this function would otherwise never resolve — leaving canCompile stuck
-    // false and the button permanently disabled after the very first successful save.
-    PlsqlCompileStateService.clear(tab.id);
-  }
+  // Non-Oracle drivers have no separate compile step (the push above already *is* the
+  // "compile"); finishPlsqlSaveCompile clears the "compiling" status set above for them so the
+  // button doesn't stay disabled.
+  await finishPlsqlSaveCompile(tab.id, ref, saveDriverId);
 }

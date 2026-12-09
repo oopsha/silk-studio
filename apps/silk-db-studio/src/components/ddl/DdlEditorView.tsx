@@ -11,6 +11,7 @@ import DependenciesPreview from "../object-editor/DependenciesPreview";
 import ViewDdlEditor from "../object-editor/ViewDdlEditor";
 import DdlPreview from "./DdlPreview";
 import PackageDdlEditorView from "./PackageDdlEditorView";
+import ObjectEditorHeader from "../object-editor/ObjectEditorHeader";
 import "../object-editor/PropertiesView.css";
 import "./DdlEditorView.css";
 
@@ -84,6 +85,7 @@ function DdlEditorView({ groupId }: { groupId: EditorGroupId }) {
     if (isEditableTrigger && ref && tabId) {
       return (
         <div className="ddl-editor-view">
+          <ObjectEditorHeader objectRef={ref} showComment={false} />
           <ViewDdlEditor
             objectRef={ref}
             tabId={tabId}
@@ -96,10 +98,7 @@ function DdlEditorView({ groupId }: { groupId: EditorGroupId }) {
     }
     return (
       <div className="ddl-editor-view">
-        <div className="ddl-editor-view__banner" role="status">
-          {t("app.ddl.banner")}
-          {ref ? ` · ${ref.schemaName}.${ref.objectName}` : ""}
-        </div>
+        {ref ? <ObjectEditorHeader objectRef={ref} showComment={false} /> : null}
         <DdlPreview
           objectRef={ref}
           tabId={tabId}
@@ -110,19 +109,9 @@ function DdlEditorView({ groupId }: { groupId: EditorGroupId }) {
     );
   }
 
-  // ViewDdlEditor renders its own contextual banner + Save/Compile/Snapshot actions — showing
-  // the generic (and, here, actively wrong) "read-only" banner above it would both duplicate
-  // and contradict it.
-  const showGenericBanner = !(activeSectionId === "declaration" && isEditableDeclaration);
-
   return (
     <div className="ddl-editor-view">
-      {showGenericBanner ? (
-        <div className="ddl-editor-view__banner" role="status">
-          {t("app.ddl.banner")}
-          {` · ${ref.schemaName}.${ref.objectName}`}
-        </div>
-      ) : null}
+      <ObjectEditorHeader objectRef={ref} showComment={false} />
       <div className="object-editor-properties-page">
         <div className="object-editor-properties">
           <aside className="object-editor-properties__sidebar">

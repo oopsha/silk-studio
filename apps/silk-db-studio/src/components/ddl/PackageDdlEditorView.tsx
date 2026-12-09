@@ -19,7 +19,10 @@ import { bridgeCompileObject } from "../../services/connection/connectionCompile
 import { buildPlsqlSaveSql } from "../../services/connection/plsqlSaveSql";
 import type { PlsqlEditorRef } from "../../services/connection/plsqlEditorConstants";
 import { ConnectionService } from "../../services/connection/connectionService";
-import { ConnectionTreeService } from "../../services/connection/connectionTreeService";
+import {
+  applyCompileResultsToTree,
+  showCompileResultDialog,
+} from "../../services/connection/invalidObjectCompileService";
 import { QueryExecutionService } from "../../services/query/queryExecutionService";
 import { assertReadOnlyQueryAllowed } from "../../services/query/sqlGuard";
 import { invalidateObjectPreviewCache } from "../../services/connection/objectPreviewCache";
@@ -39,6 +42,7 @@ import DependenciesPreview from "../object-editor/DependenciesPreview";
 import PackageMembersPreview from "../object-editor/PackageMembersPreview";
 import "../object-editor/PropertiesView.css";
 import "../object-editor/ViewDdlEditor.css";
+import ObjectEditorHeader from "../object-editor/ObjectEditorHeader";
 import "./DdlEditorView.css";
 
 type SectionId = "dependencies" | "spec" | "body" | "procedures" | "functions";
@@ -340,22 +344,21 @@ function PackageDdlEditorView({ objectRef, tabId }: PackageDdlEditorViewProps) {
 
       // Matches DBeaver's OraclePackage.getCompileActions(): always recompile both halves,
       // not just the one that changed — body compilation depends on the spec being valid too.
-      const [specResult, bodyResult] = await Promise.all([
-        bridgeCompileObject(
-          objectRef.profileId,
-          objectRef.schemaName,
-          objectRef.objectName,
-          "package",
-          false,
-        ),
-        bridgeCompileObject(
-          objectRef.profileId,
-          objectRef.schemaName,
-          objectRef.objectName,
-          "package",
-          true,
-        ),
-      ]);
+      // Spec first, then body: the body's reported validity (incl. dependents) is the final one.
+      const specResult = await bridgeCompileObject(
+        objectRef.profileId,
+        objectRef.schemaName,
+        objectRef.objectName,
+        "package",
+        false,
+      );
+      const bodyResult = await bridgeCompileObject(
+        objectRef.profileId,
+        objectRef.schemaName,
+        objectRef.objectName,
+        "package",
+        true,
+      );
       const errors = [...specResult.errors, ...bodyResult.errors];
       setCompileErrors(errors);
       const statusLabel = t("app.plsql.packageCompileStatus")
@@ -376,11 +379,15 @@ function PackageDdlEditorView({ objectRef, tabId }: PackageDdlEditorViewProps) {
       setBodyBuffer((prev) => ({ ...prev, loaded: prev.current }));
 
       invalidateObjectPreviewCache(objectRef.profileId, objectRef.schemaName, objectRef.objectName);
-      await ConnectionTreeService.invalidateAndRefreshSchema(
+      const compiled = { name: objectRef.objectName, kind: "package" as const };
+      await applyCompileResultsToTree(
         objectRef.profileId,
         objectRef.schemaName,
-        objectRef.catalogName ?? undefined,
+        compiled,
+        [specResult, bodyResult],
+        objectRef.catalogName,
       );
+      showCompileResultDialog(compiled, [specResult, bodyResult]);
     } catch (error) {
       setSaving(false);
       throw error;
@@ -580,103 +587,10 @@ function PackageDdlEditorView({ objectRef, tabId }: PackageDdlEditorViewProps) {
   };
 
   const showSourceToolbar = activeSectionId === "spec" || activeSectionId === "body";
-  // Dependencies/Procedure/Function are genuinely read-only previews; Spec/Body are editable —
-  // reusing the generic "read-only" banner text for those would be actively misleading (the same
-  // reasoning ViewDdlEditor's own showGenericBanner split already follows).
-  const bannerLabel = readOnly
-    ? t("app.plsql.sourceReadOnly")
-    : showSourceToolbar
-      ? t("app.plsql.sourceLabel")
-      : t("app.ddl.banner");
 
   return (
     <div className="ddl-editor-view">
-      <div className="view-ddl-editor__banner" role="status">
-        <span className="view-ddl-editor__banner-text">
-          {bannerLabel}
-          {` · ${objectRef.schemaName}.${objectRef.objectName}`}
-          {compileMessage ? ` · ${compileMessage}` : ""}
-        </span>
-        {showSourceToolbar ? (
-          <div className="view-ddl-editor__actions">
-            <button
-              type="button"
-              className="view-ddl-editor__action"
-              title={t("app.plsql.snapshotHistory")}
-              onClick={handleHistory}
-            >
-              <Codicon name="history" />
-              {t("app.plsql.actionHistory")}
-            </button>
-            <button
-              type="button"
-              className="view-ddl-editor__action"
-              title={t("app.plsql.takeSnapshot")}
-              onClick={handleSnapshot}
-            >
-              <Codicon name="save-all" />
-              {t("app.plsql.actionSnapshot")}
-            </button>
-            <button
-              type="button"
-              className="view-ddl-editor__action"
-              title={t("app.plsql.reloadFromDb")}
-              onClick={() => void handleReload()}
-            >
-              <Codicon name="refresh" />
-              {t("app.plsql.actionReload")}
-            </button>
-            <button
-              type="button"
-              className="view-ddl-editor__action"
-              disabled={!canSave}
-              title={
-                readOnly
-                  ? t("app.plsql.readOnlyEnabled")
-                  : compileErrors.length > 0
-                    ? t("app.plsql.compileTitle")
-                    : t("app.plsql.compileTitleNoDiagnostics")
-              }
-              onClick={handleSaveImmediate}
-            >
-              <Codicon name="save" />
-              {saving ? t("common.executing") : t("app.plsql.actionCompile")}
-            </button>
-            <button
-              type="button"
-              className="view-ddl-editor__action"
-              disabled={!canSave}
-              title={
-                readOnly
-                  ? t("app.plsql.readOnlyEnabled")
-                  : compileErrors.length > 0
-                    ? t("app.plsql.saveTitle")
-                    : t("app.plsql.saveTitleNoDiagnostics")
-              }
-              onClick={handleSaveClick}
-            >
-              <Codicon name="diff" />
-              {saving ? t("common.executing") : t("app.plsql.actionSave")}
-            </button>
-          </div>
-        ) : null}
-      </div>
-      {compileErrors.length > 0 ? (
-        <div className="view-ddl-editor__errors" role="list">
-          {compileErrors.map((item, index) => (
-            <div
-              key={`${index}-${item.line}-${item.column}-${item.message}`}
-              className="view-ddl-editor__error view-ddl-editor__error--static"
-              role="listitem"
-            >
-              <span className="view-ddl-editor__error-loc">
-                {item.line}:{item.column}
-              </span>
-              <span className="view-ddl-editor__error-msg">{item.message}</span>
-            </div>
-          ))}
-        </div>
-      ) : null}
+      <ObjectEditorHeader objectRef={objectRef} showComment={false} />
       <div className="object-editor-properties-page">
         <div className="object-editor-properties">
           <aside className="object-editor-properties__sidebar">
@@ -706,14 +620,114 @@ function PackageDdlEditorView({ objectRef, tabId }: PackageDdlEditorViewProps) {
           <div className="object-editor-properties__content">
             {activeSectionId === "dependencies" ? (
               <DependenciesPreview objectRef={objectRef} />
-            ) : activeSectionId === "spec" ? (
-              renderSourceSection("spec", specBuffer, (value) =>
-                setSpecBuffer((prev) => ({ ...prev, current: value })),
-              )
-            ) : activeSectionId === "body" ? (
-              renderSourceSection("body", bodyBuffer, (value) =>
-                setBodyBuffer((prev) => ({ ...prev, current: value })),
-              )
+            ) : showSourceToolbar ? (
+              // Toolbar and compile errors sit over the source only, so the section list beside
+              // them doesn't move when switching to the read-only sections.
+              <div className="view-ddl-editor">
+            <div className="view-ddl-editor__banner" role="status">
+              <span className="view-ddl-editor__banner-text">
+                {readOnly ? t("app.plsql.sourceReadOnly") : ""}
+                {compileMessage ? `${readOnly ? " · " : ""}${compileMessage}` : ""}
+              </span>
+              {showSourceToolbar ? (
+                <div className="view-ddl-editor__actions">
+                  <button
+                    type="button"
+                    className="view-ddl-editor__action"
+                    title={t("app.plsql.snapshotHistory")}
+                    onClick={handleHistory}
+                  >
+                    <Codicon name="history" />
+                    {t("app.plsql.actionHistory")}
+                  </button>
+                  <button
+                    type="button"
+                    className="view-ddl-editor__action"
+                    title={t("app.plsql.takeSnapshot")}
+                    onClick={handleSnapshot}
+                  >
+                    <Codicon name="save-all" />
+                    {t("app.plsql.actionSnapshot")}
+                  </button>
+                  <button
+                    type="button"
+                    className="view-ddl-editor__action"
+                    title={t("app.plsql.reloadFromDb")}
+                    onClick={() => void handleReload()}
+                  >
+                    <Codicon name="refresh" />
+                    {t("app.plsql.actionReload")}
+                  </button>
+                  <button
+                    type="button"
+                    className="view-ddl-editor__action"
+                    disabled={!canSave}
+                    title={
+                      readOnly
+                        ? t("app.plsql.readOnlyEnabled")
+                        : compileErrors.length > 0
+                          ? t("app.plsql.compileTitle")
+                          : t("app.plsql.compileTitleNoDiagnostics")
+                    }
+                    onClick={handleSaveImmediate}
+                  >
+                    <Codicon name="save" />
+                    {saving ? t("common.executing") : t("app.plsql.actionCompile")}
+                  </button>
+                  <button
+                    type="button"
+                    className="view-ddl-editor__action"
+                    disabled={!canSave}
+                    title={
+                      readOnly
+                        ? t("app.plsql.readOnlyEnabled")
+                        : compileErrors.length > 0
+                          ? t("app.plsql.saveTitle")
+                          : t("app.plsql.saveTitleNoDiagnostics")
+                    }
+                    onClick={handleSaveClick}
+                  >
+                    <Codicon name="diff" />
+                    {saving ? t("common.executing") : t("app.plsql.actionSave")}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            {compileErrors.length > 0 ? (
+              <div className="view-ddl-editor__errors-panel">
+                <div className="view-ddl-editor__errors" role="list">
+                  {compileErrors.map((item, index) => (
+                    <div
+                      key={`${index}-${item.line}-${item.column}-${item.message}`}
+                      className="view-ddl-editor__error view-ddl-editor__error--static"
+                      role="listitem"
+                    >
+                      <span className="view-ddl-editor__error-loc">
+                        {item.line}:{item.column}
+                      </span>
+                      <span className="view-ddl-editor__error-msg">{item.message}</span>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="view-ddl-editor__errors-close"
+                  title={t("common.close")}
+                  aria-label={t("common.close")}
+                  onClick={() => setCompileErrors([])}
+                >
+                  <Codicon name="close" />
+                </button>
+              </div>
+            ) : null}
+                {activeSectionId === "spec"
+                  ? renderSourceSection("spec", specBuffer, (value) =>
+                      setSpecBuffer((prev) => ({ ...prev, current: value })),
+                    )
+                  : renderSourceSection("body", bodyBuffer, (value) =>
+                      setBodyBuffer((prev) => ({ ...prev, current: value })),
+                    )}
+              </div>
             ) : activeSectionId === "procedures" ? (
               <PackageMembersPreview
                 objectRef={objectRef}

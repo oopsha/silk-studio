@@ -804,6 +804,9 @@ public final class Main {
           ArrayNode objects = MAPPER.createArrayNode();
           dialect.collectSchemaObjects(
               connection, catalogFilter, schemaName, includeSecondaryKinds, objects);
+          if (includeSecondaryKinds && dialect.supportsInvalidObjects()) {
+            objects = extractInvalidObjects(schemaNode.putArray("invalidObjects"), objects);
+          }
           populateGroups(groups, dialect.supportedGroups(), objects);
         }
 
@@ -1340,6 +1343,24 @@ public final class Main {
       result.set("dependents", dependents);
       result.put("dialectId", session.dialect.id());
       return result;
+    }
+
+    /**
+     * Moves the dialect's {@link DbDialect#INVALID_OBJECTS_TAG} entries into {@code invalidOut}
+     * (tag removed) and returns the remaining objects for {@link #populateGroups}.
+     */
+    private ArrayNode extractInvalidObjects(ArrayNode invalidOut, ArrayNode objects) {
+      ArrayNode remaining = MAPPER.createArrayNode();
+      for (JsonNode object : objects) {
+        if (object.path(DbDialect.INVALID_OBJECTS_TAG).asBoolean(false)) {
+          ObjectNode entry = ((ObjectNode) object).deepCopy();
+          entry.remove(DbDialect.INVALID_OBJECTS_TAG);
+          invalidOut.add(entry);
+        } else {
+          remaining.add(object);
+        }
+      }
+      return remaining;
     }
 
     /**

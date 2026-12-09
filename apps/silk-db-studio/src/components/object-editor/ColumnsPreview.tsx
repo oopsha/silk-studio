@@ -103,15 +103,17 @@ function ColumnsPreview({ objectRef }: ColumnsPreviewProps) {
   }
 
   const rows = loadState.columns.map((column, index) => ({ ...column, rowId: String(index) }));
+  // Same widths and options as the table's Columns tab (TableStructureEditor); a view's type
+  // stays one column (e.g. VARCHAR2(10)) since it isn't edited part by part here.
   const columns: ColumnGridColumn<(typeof rows)[number]>[] = [
-    { field: "name", title: t("app.columns.name"), value: (row) => row.name },
-    { field: "pk", title: t("app.columns.primaryKeyOrder"), width: 90, value: (row) => String(loadState.primaryKeyOrders.get(row.name.toLowerCase()) ?? "") },
-    { field: "type", title: t("app.columns.type"), value: (row) => formatColumnType(row) },
-    { field: "nullable", title: t("app.columns.nullable"), value: (row) => row.nullable === undefined ? "" : row.nullable ? t("app.columns.yes") : t("app.columns.no") },
-    { field: "defaultValue", title: t("app.columns.defaultValue"), value: (row) => row.defaultValue ?? "" },
-    { field: "comment", title: t("app.columns.comment"), value: (row) => row.comment ?? "" },
+    { field: "name", title: t("app.columns.name"), width: 190, value: (row) => row.name },
+    { field: "pk", title: t("app.columns.primaryKeyOrder"), width: 90, numeric: true, value: (row) => String(loadState.primaryKeyOrders.get(row.name.toLowerCase()) ?? "") },
+    { field: "type", title: t("app.columns.type"), width: 170, value: (row) => formatColumnType(row) },
+    { field: "nullable", title: t("app.columns.nullable"), width: 90, value: (row) => row.nullable === undefined ? "" : row.nullable ? t("app.columns.yes") : t("app.columns.no") },
+    { field: "defaultValue", title: t("app.columns.defaultValue"), width: 160, value: (row) => row.defaultValue ?? "" },
+    { field: "comment", title: t("app.columns.comment"), width: 220, value: (row) => row.comment ?? "" },
   ];
-  return <ColumnGrid rows={rows} columns={columns} filename={`${objectRef.objectName}-columns`} />;
+  return <ColumnGrid rows={rows} columns={columns} filename="view-columns" exportName={`${objectRef.objectName}-columns`} />;
 }
 
 export default ColumnsPreview;

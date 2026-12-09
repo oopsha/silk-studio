@@ -37,6 +37,7 @@ import {
 import { getPlsqlSaveBlockedReason } from "../../services/connection/plsqlSaveService";
 import { getPlsqlSnapshotBlockedReason } from "../../services/connection/plsqlSnapshotService";
 import { registerSqlLanguages } from "../../services/sql/registerSqlLanguages";
+import ObjectEditorHeader from "../object-editor/ObjectEditorHeader";
 import "./PlsqlEditorView.css";
 
 type LoadState =
@@ -178,7 +179,7 @@ function PlsqlEditorView({ groupId }: { groupId: EditorGroupId }) {
       ? t("app.plsql.sourceReadOnly")
       : loadState.status === "loading"
         ? t("app.plsql.sourceLoading")
-        : t("app.plsql.sourceLabel");
+        : "";
 
   const saveBlockedReason = getPlsqlSaveBlockedReason(activeTab?.id);
   const canSave = !readOnly && saveBlockedReason === null;
@@ -190,6 +191,8 @@ function PlsqlEditorView({ groupId }: { groupId: EditorGroupId }) {
   const snapshotBlockedReason = getPlsqlSnapshotBlockedReason(activeTab?.id);
   const canSnapshot = snapshotBlockedReason === null;
 
+  const [dismissedCompileState, setDismissedCompileState] =
+    useState<PlsqlCompileState | null>(null);
   const showCompilePanel =
     !!activeTab &&
     compileState.tabId === activeTab.id &&
@@ -197,24 +200,25 @@ function PlsqlEditorView({ groupId }: { groupId: EditorGroupId }) {
       compileState.status === "error" ||
       compileState.status === "failed" ||
       compileState.status === "compiling");
+  // The error list can be dismissed (✕) until the next compile replaces compileState.
+  const showCompileErrors =
+    showCompilePanel &&
+    dismissedCompileState !== compileState &&
+    (compileState.errors.length > 0 ||
+      (compileState.status === "failed" && !!compileState.message));
 
   return (
     <div className="plsql-editor-view">
+      {ref ? <ObjectEditorHeader objectRef={ref} showComment={false} /> : null}
       <div className="plsql-editor-view__banner" role="status">
         <span className="plsql-editor-view__banner-text">
-          {banner}
-          {ref
-            ? ` · ${ref.schemaName}.${ref.objectName}${
-                ref.kind === "package"
-                  ? ref.packageBody
-                    ? " (body)"
-                    : " (spec)"
-                  : ""
-              }`
-            : ""}
-          {showCompilePanel && compileState.message
-            ? ` · ${compileState.message}`
-            : ""}
+          {[
+            banner,
+            ref?.kind === "package" ? (ref.packageBody ? "body" : "spec") : "",
+            showCompilePanel ? compileState.message ?? "" : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </span>
         <div className="plsql-editor-view__actions">
           <button
@@ -287,31 +291,44 @@ function PlsqlEditorView({ groupId }: { groupId: EditorGroupId }) {
           </button>
         </div>
       </div>
-      {showCompilePanel && compileState.errors.length > 0 ? (
-        <div className="plsql-editor-view__errors" role="list">
-          {compileState.errors.map((item, index) => (
-            <button
-              key={`${item.sequence ?? index}-${item.line}-${item.column}-${item.message}`}
-              type="button"
-              className="plsql-editor-view__error"
-              role="listitem"
-              onClick={() => revealPlsqlCompileError(item.line, item.column)}
-            >
-              <span className="plsql-editor-view__error-loc">
-                {item.line}:{item.column}
-              </span>
-              <span className="plsql-editor-view__error-msg">{item.message}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {showCompilePanel &&
-      compileState.status === "failed" &&
-      compileState.message ? (
-        <div className="plsql-editor-view__errors" role="alert">
-          <div className="plsql-editor-view__error plsql-editor-view__error--static">
-            {compileState.message}
+      {showCompileErrors ? (
+        <div className="plsql-editor-view__errors-panel">
+        {showCompilePanel && compileState.errors.length > 0 ? (
+          <div className="plsql-editor-view__errors" role="list">
+            {compileState.errors.map((item, index) => (
+              <button
+                key={`${item.sequence ?? index}-${item.line}-${item.column}-${item.message}`}
+                type="button"
+                className="plsql-editor-view__error"
+                role="listitem"
+                onClick={() => revealPlsqlCompileError(item.line, item.column)}
+              >
+                <span className="plsql-editor-view__error-loc">
+                  {item.line}:{item.column}
+                </span>
+                <span className="plsql-editor-view__error-msg">{item.message}</span>
+              </button>
+            ))}
           </div>
+        ) : null}
+        {showCompilePanel &&
+        compileState.status === "failed" &&
+        compileState.message ? (
+          <div className="plsql-editor-view__errors" role="alert">
+            <div className="plsql-editor-view__error plsql-editor-view__error--static">
+              {compileState.message}
+            </div>
+          </div>
+        ) : null}
+          <button
+            type="button"
+            className="plsql-editor-view__errors-close"
+            title={t("common.close")}
+            aria-label={t("common.close")}
+            onClick={() => setDismissedCompileState(compileState)}
+          >
+            <Codicon name="close" />
+          </button>
         </div>
       ) : null}
       <div className="plsql-editor-view__body">

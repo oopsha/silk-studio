@@ -47,6 +47,7 @@ export function isObjectEditorTab(uri: string | undefined): boolean {
   return parseObjectEditorUri(uri) !== null;
 }
 
-export function buildObjectEditorTabLabel(schemaName: string, objectName: string): string {
-  return `${schemaName}.${objectName}`;
+/** Tab title: just the object name (tabs truncate; the schema is in the tooltip's URI). */
+export function buildObjectEditorTabLabel(_schemaName: string, objectName: string): string {
+  return objectName;
 }

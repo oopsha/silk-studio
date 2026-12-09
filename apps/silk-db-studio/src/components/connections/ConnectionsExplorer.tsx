@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
 import { useI18n } from "@silk-studio/workbench/platform/i18n/useI18n.ts";
+import { I18nService } from "@silk-studio/workbench/platform/i18n/i18nService.ts";
 import { CommandService } from "@silk-studio/workbench/platform/commands/commandService.ts";
 import { useConfiguration } from "@silk-studio/workbench/platform/configuration/useConfiguration.ts";
 import { EditorService } from "@silk-studio/editor/services/editor/editorServiceFacade.ts";
@@ -24,6 +25,7 @@ import {
   buildCatalogMenuItems,
   buildConnectionsMenuItems,
   buildGroupMenuItems,
+  buildInvalidObjectsGroupMenuItems,
   buildObjectMenuItems,
   buildProfileMenuItems,
   buildSchemaMenuItems,
@@ -35,6 +37,7 @@ import {
   type ExplorerObjectRef,
 } from "../../services/connection/explorerObjectActions";
 import { ExplorerUiService } from "../../services/connection/explorerUiService";
+import { invalidTypeLabel } from "../../services/connection/invalidObjectCompileService";
 import { formatErrorMessage } from "../../services/formatErrorMessage";
 import {
   getMetadataGroupDefinition,
@@ -107,6 +110,24 @@ function objectSelectionKey(
   return `${profileId}::${schemaName}::${objectName}`;
 }
 
+/** Pseudo group id of the Oracle "Invalid objects" node (not a jdbc-agent `MetadataGroupId`). */
+const INVALID_OBJECTS_GROUP_ID = "invalidObjects";
+type ExplorerGroupId = MetadataGroupId | typeof INVALID_OBJECTS_GROUP_ID;
+
+/** Row tooltip: qualified name, comment, and — for invalid objects — status and compile errors. */
+function objectRowTitle(schemaName: string, item: MetadataObject): string {
+  const qualified = formatQualifiedName(schemaName, item.name);
+  const lines = [item.comment ? `${qualified} — ${item.comment}` : qualified];
+  if (item.invalid) {
+    const types = item.invalidTypes?.map(invalidTypeLabel).join(", ");
+    lines.push(
+      `${I18nService.t("app.explorer.invalidObjectTooltip")}${types ? ` (${types})` : ""}`,
+    );
+    for (const error of item.invalidErrors ?? []) lines.push(error);
+  }
+  return lines.join("\n");
+}
+
 function treeGroupSelectionKey(
   kind: "catalog" | "schema" | "object-group",
   profileId: string,
@@ -146,6 +167,7 @@ function ExplorerRowAction({
 function objectHoverMenuItems(
   kind: MetadataObjectKind,
   options: ExplorerMenuOptions,
+  invalid = false,
 ): ExplorerMenuItem[] {
   const allowedIds =
     kind === "table" || kind === "view"
@@ -164,8 +186,9 @@ function objectHoverMenuItems(
           "renameObject",
           "dropObject",
         ];
-  return buildObjectMenuItems(kind, options).filter((item) =>
-    allowedIds.includes(item.id),
+  // Invalid objects lead with "Recompile" (only present in the menu when `invalid`).
+  return buildObjectMenuItems(kind, options, invalid).filter((item) =>
+    item.id === "recompileObject" || allowedIds.includes(item.id),
   );
 }
 
@@ -188,6 +211,8 @@ function objectHoverIcon(id: string): string {
       return "rename";
     case "dropObject":
       return "trash";
+    case "recompileObject":
+      return "debug-restart";
     default:
       return "ellipsis";
   }
@@ -197,6 +222,7 @@ function groupHoverIcon(id: string): string {
   // A group row may offer more than one way to create its object (for example, table
   // editor and SQL). Keep the creation glyph for the usual flow; the SQL alternative needs
   // its own glyph because the table group exposes both side by side.
+  if (id === "recompileInvalidObjects") return "debug-restart";
   return id === "newTableSql" ? "edit-code" : "add";
 }
 
@@ -489,6 +515,44 @@ function ProfileTree({
     catalogName?: string,
     flattenSchema = false,
   ) {
+    /** Oracle "Invalid objects" node, rendered after the regular groups. */
+    const renderInvalidObjectsGroup = (invalidObjects: MetadataObject[]) => {
+      const schema = entry.schema;
+      const groupKey = catalogName
+        ? `group:${INVALID_OBJECTS_GROUP_ID}:${profile.id}:${catalogName}:${schema.name}`
+        : `group:${INVALID_OBJECTS_GROUP_ID}:${profile.id}:${schema.name}`;
+      const groupForceExpand = filterActive && invalidObjects.length > 0;
+      return (
+        <ObjectGroup
+          key={INVALID_OBJECTS_GROUP_ID}
+          profileId={profile.id}
+          schemaName={schema.name}
+          databaseName={catalogName}
+          menuOptions={menuOptions}
+          groupId={INVALID_OBJECTS_GROUP_ID}
+          title={t("app.groups.invalidObjects")}
+          icon="warning"
+          items={invalidObjects}
+          showObjectDescriptions={showObjectDescriptions}
+          expanded={expanded[groupKey] ?? groupForceExpand}
+          selectedKey={selectedKey}
+          busy={busy}
+          onToggle={() => toggle(groupKey, false)}
+          onSelectObject={onSelectObject}
+          onOpenContextMenu={onOpenContextMenu}
+          onRefresh={() => void refreshSchema(schema.name, catalogName)}
+          onObjectAction={(object) =>
+            void handleObjectAction({
+              profileId: profile.id,
+              schemaName: schema.name,
+              object,
+              catalogName,
+            })
+          }
+          onCommand={(item, payload) => void executeExplorerCommand(item, payload)}
+        />
+      );
+    };
     if (!entry.visible) return null;
     const { schema } = entry;
     const schemaKey = catalogName
@@ -713,6 +777,10 @@ function ProfileTree({
                     />
                   );
                 },
+              ).concat(
+                entry.invalidObjects
+                  ? [renderInvalidObjectsGroup(entry.invalidObjects)]
+                  : [],
               )
             )}
           </div>
@@ -1191,7 +1259,7 @@ function ObjectGroup({
   schemaName: string;
   databaseName?: string;
   menuOptions: ExplorerMenuOptions;
-  groupId: MetadataGroupId;
+  groupId: ExplorerGroupId;
   title: string;
   icon: string;
   items: MetadataObject[];
@@ -1219,6 +1287,27 @@ function ObjectGroup({
     ConnectionService.setActiveProfile(profileId);
   };
 
+  const isInvalidGroup = groupId === INVALID_OBJECTS_GROUP_ID;
+  const groupMenuItems = isInvalidGroup
+    ? buildInvalidObjectsGroupMenuItems({
+        canMutate: menuOptions.canMutate ?? false,
+        readOnly: menuOptions.readOnly ?? false,
+        hasObjects: items.length > 0,
+      })
+    : buildGroupMenuItems({
+        groupId,
+        canMutate: menuOptions.canMutate ?? false,
+        readOnly: menuOptions.readOnly ?? false,
+        driverId: menuOptions.driverId,
+      });
+  const groupPayload = {
+    profileId,
+    schemaName,
+    catalogName: databaseName,
+    groupId,
+    ...(isInvalidGroup ? { objects: items } : {}),
+  };
+
   return (
     <div className="connections-explorer__node">
       <div
@@ -1238,13 +1327,8 @@ function ObjectGroup({
           onOpenContextMenu({
             x: event.clientX,
             y: event.clientY,
-            items: buildGroupMenuItems({
-              groupId,
-              canMutate: menuOptions.canMutate ?? false,
-              readOnly: menuOptions.readOnly ?? false,
-              driverId: menuOptions.driverId,
-            }),
-            payload: { profileId, schemaName, catalogName: databaseName, groupId },
+            items: groupMenuItems,
+            payload: groupPayload,
           });
         }}
       >
@@ -1266,12 +1350,7 @@ function ObjectGroup({
           </span>
         </span>
         <div className="connections-explorer__row-actions">
-          {buildGroupMenuItems({
-            groupId,
-            canMutate: menuOptions.canMutate ?? false,
-            readOnly: menuOptions.readOnly ?? false,
-            driverId: menuOptions.driverId,
-          })
+          {groupMenuItems
             .filter((item) =>
               [
                 "newTable",
@@ -1280,6 +1359,7 @@ function ObjectGroup({
                 "newProcedure",
                 "newFunction",
                 "newPackage",
+                "recompileInvalidObjects",
               ].includes(item.id),
             )
             .map((item) => (
@@ -1288,12 +1368,7 @@ function ObjectGroup({
                 item={item}
                 icon={groupHoverIcon(item.id)}
                 onClick={() =>
-                  onCommand(item, {
-                    profileId,
-                    schemaName,
-                    catalogName: databaseName,
-                    groupId,
-                  })
+                  onCommand(item, groupPayload)
                 }
               />
             ))}
@@ -1319,11 +1394,15 @@ function ObjectGroup({
             </div>
           ) : (
             items.map((item) => {
-              const key = objectSelectionKey(profileId, schemaName, item.name);
+              // The invalid node can repeat a name across kinds and shares names with the
+              // regular groups, so its rows get their own keys.
+              const key = isInvalidGroup
+                ? `${objectSelectionKey(profileId, schemaName, item.name)}::invalid::${item.kind}`
+                : objectSelectionKey(profileId, schemaName, item.name);
               const selected = selectedKey === key;
               return (
                 <div
-                  key={item.name}
+                  key={isInvalidGroup ? `${item.kind}:${item.name}` : item.name}
                   className={`connections-explorer__row connections-explorer__row--object${
                     selected ? " connections-explorer__row--selected" : ""
                   }`}
@@ -1373,7 +1452,7 @@ function ObjectGroup({
                     onOpenContextMenu({
                       x: event.clientX,
                       y: event.clientY,
-                      items: buildObjectMenuItems(item.kind, menuOptions),
+                      items: buildObjectMenuItems(item.kind, menuOptions, item.invalid === true),
                       payload: {
                         profileId,
                         schemaName,
@@ -1386,16 +1465,23 @@ function ObjectGroup({
                   <span className="connections-explorer__twistie-spacer" />
                   <span
                     className="connections-explorer__label"
-                    title={
-                      item.comment
-                        ? `${formatQualifiedName(schemaName, item.name)} — ${item.comment}`
-                        : formatQualifiedName(schemaName, item.name)
-                    }
+                    title={objectRowTitle(schemaName, item)}
                   >
-                    <Codicon name={objectIcon(item.kind)} />
+                    <span
+                      className={`connections-explorer__object-icon${
+                        item.invalid ? " connections-explorer__object-icon--invalid" : ""
+                      }`}
+                    >
+                      <Codicon name={objectIcon(item.kind)} />
+                    </span>
                     <span className="connections-explorer__object-name">
                       {item.name}
                     </span>
+                    {isInvalidGroup && item.invalidTypes?.length ? (
+                      <span className="connections-explorer__object-comment">
+                        {item.invalidTypes.map(invalidTypeLabel).join(", ")}
+                      </span>
+                    ) : null}
                     {showObjectDescriptions && item.comment ? (
                       <span className="connections-explorer__object-comment">
                         {item.comment}
@@ -1403,7 +1489,7 @@ function ObjectGroup({
                     ) : null}
                   </span>
                   <div className="connections-explorer__row-actions">
-                    {objectHoverMenuItems(item.kind, menuOptions).map((action) => (
+                    {objectHoverMenuItems(item.kind, menuOptions, item.invalid === true).map((action) => (
                       <ExplorerRowAction
                         key={action.id}
                         item={action}

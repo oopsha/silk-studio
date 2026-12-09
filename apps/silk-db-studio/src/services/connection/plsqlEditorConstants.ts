@@ -165,6 +165,15 @@ export function buildPlsqlTabLabel(
   return `${schemaName}.${objectName} (${kindShortLabel({ kind, packageBody })})`;
 }
 
+/** Tab title: object name and kind only (tabs truncate; the schema is in the tooltip's URI). */
+export function buildPlsqlTabTitle(
+  objectName: string,
+  kind: MetadataObjectKind,
+  packageBody?: boolean,
+): string {
+  return `${objectName} (${kindShortLabel({ kind, packageBody })})`;
+}
+
 export function isPlsqlSourceLoaded(content: string | undefined): boolean {
   if (!content?.trim()) return false;
   return (

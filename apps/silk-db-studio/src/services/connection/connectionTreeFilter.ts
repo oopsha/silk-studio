@@ -32,6 +32,8 @@ export type FilteredSchemaView = {
     group: MetadataGroup;
     objects: MetadataObject[];
   }>;
+  /** Oracle "Invalid objects" node contents (filtered like a group); `null` when not reported. */
+  invalidObjects: MetadataObject[] | null;
 };
 
 export type FilteredCatalogView = {
@@ -59,6 +61,7 @@ export function filterSchemaTree(
         group,
         objects: group.objects,
       })),
+      invalidObjects: schema.invalidObjects ?? null,
     }));
   }
 
@@ -71,6 +74,7 @@ export function filterSchemaTree(
         visible: schemaNameMatched,
         schemaNameMatched,
         groups: [],
+        invalidObjects: null,
       };
     }
 
@@ -83,24 +87,28 @@ export function filterSchemaTree(
           group,
           objects: group.objects,
         })),
+        invalidObjects: schema.invalidObjects ?? null,
       };
     }
 
+    const matches = (object: MetadataObject) =>
+      matchesTreeFilter(object.name, needle) ||
+      matchesTreeFilter(object.comment ?? "", needle);
     const groups = schema.groups
       .map((group) => ({
         group,
-        objects: group.objects.filter((object) =>
-          matchesTreeFilter(object.name, needle) ||
-          matchesTreeFilter(object.comment ?? "", needle),
-        ),
+        objects: group.objects.filter(matches),
       }))
       .filter((entry) => entry.objects.length > 0);
+    const invalidObjects = schema.invalidObjects?.filter(matches) ?? [];
 
     return {
       schema,
-      visible: groups.length > 0,
+      visible: groups.length > 0 || invalidObjects.length > 0,
       schemaNameMatched: false,
       groups,
+      // Under a filter the node only shows when something in it matches, like a group.
+      invalidObjects: invalidObjects.length > 0 ? invalidObjects : null,
     };
   });
 }

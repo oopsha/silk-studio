@@ -75,6 +75,7 @@ export function shouldFetchInitialDdl(
   return !alreadyLoaded && (content ?? "").trim().length === 0;
 }
 
-export function buildDdlTabLabel(schemaName: string, objectName: string): string {
-  return `DDL — ${schemaName}.${objectName}`;
+/** Tab title: just the object name (tabs truncate; the schema is in the tooltip's URI). */
+export function buildDdlTabLabel(_schemaName: string, objectName: string): string {
+  return objectName;
 }

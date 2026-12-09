@@ -369,6 +369,19 @@ interface DbDialect {
   List<MetadataGroupId> supportedGroups();
 
   /**
+   * Flag a dialect sets on extra entries it appends to {@link #collectSchemaObjects}'s list for
+   * the Explorer's "Invalid objects" node (Oracle). {@link Main} moves those entries out of the
+   * groups into the schema's {@code invalidObjects} array, so they never duplicate objects inside
+   * the regular groups.
+   */
+  String INVALID_OBJECTS_TAG = "invalidObjectsEntry";
+
+  /** Whether this database reports object validity (Oracle {@code ALL_OBJECTS.STATUS}). */
+  default boolean supportsInvalidObjects() {
+    return false;
+  }
+
+  /**
    * Returns the DDL/source text for a database object, or {@code null} when not found.
    *
    * <p>{@code packageBody} is only meaningful for {@code kind=package} (Oracle PACKAGE BODY).

@@ -227,6 +227,28 @@ html.silk-explorer-dragging * {
   flex-shrink: 0;
 }
 
+/* Object icon wrapper; Oracle INVALID objects get a small red ✕ badge at the bottom right. */
+.connections-explorer__object-icon {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.connections-explorer__object-icon--invalid::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background:
+    linear-gradient(45deg, transparent 43%, #fff 43%, #fff 57%, transparent 57%),
+    linear-gradient(-45deg, transparent 43%, #fff 43%, #fff 57%, transparent 57%),
+    #e51400;
+  pointer-events: none;
+}
+
 .connections-explorer__object-comment {
   min-width: 0;
   color: var(--color-description);

@@ -21,6 +21,10 @@
   row-gap: 10px;
 }
 
+.object-editor-header__row--with-status {
+  grid-template-columns: 2fr 1fr 1fr 1fr;
+}
+
 .object-editor-header__field {
   display: flex;
   flex-direction: column;
@@ -49,6 +53,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.object-editor-header__box--invalid {
+  color: #e51400;
+  font-weight: 600;
 }
 
 .object-editor-header__box--comment {

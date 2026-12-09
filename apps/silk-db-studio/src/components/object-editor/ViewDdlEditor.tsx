@@ -237,7 +237,8 @@ function ViewDdlEditor({ groupId, objectRef, tabId, tabUri, bufferedContent }: V
       ? t("app.plsql.sourceReadOnly")
       : loadState.status === "loading"
         ? t("app.plsql.sourceLoading")
-        : t("app.plsql.sourceLabel");
+        : // The object header above already says what this is; only states worth noting show.
+          "";
 
   const saveBlockedReason = getPlsqlSaveBlockedReason(tabId);
   const canSave = !readOnly && saveBlockedReason === null;
@@ -247,12 +248,20 @@ function ViewDdlEditor({ groupId, objectRef, tabId, tabUri, bufferedContent }: V
   const snapshotBlockedReason = getPlsqlSnapshotBlockedReason(tabId);
   const canSnapshot = snapshotBlockedReason === null;
 
+  const [dismissedCompileState, setDismissedCompileState] =
+    useState<PlsqlCompileState | null>(null);
   const showCompilePanel =
     compileState.tabId === tabId &&
     (compileState.status === "success" ||
       compileState.status === "error" ||
       compileState.status === "failed" ||
       compileState.status === "compiling");
+  // The error list can be dismissed (✕) until the next compile replaces compileState.
+  const showCompileErrors =
+    showCompilePanel &&
+    dismissedCompileState !== compileState &&
+    (compileState.errors.length > 0 ||
+      (compileState.status === "failed" && !!compileState.message));
 
   const handleHistory = () => {
     try {
@@ -314,7 +323,9 @@ function ViewDdlEditor({ groupId, objectRef, tabId, tabUri, bufferedContent }: V
       <div className="view-ddl-editor__banner" role="status">
         <span className="view-ddl-editor__banner-text">
           {banner}
-          {showCompilePanel && compileState.message ? ` · ${compileState.message}` : ""}
+          {showCompilePanel && compileState.message
+            ? `${banner ? " · " : ""}${compileState.message}`
+            : ""}
         </span>
         <div className="view-ddl-editor__actions">
           <button
@@ -379,29 +390,42 @@ function ViewDdlEditor({ groupId, objectRef, tabId, tabUri, bufferedContent }: V
           </button>
         </div>
       </div>
-      {showCompilePanel && compileState.errors.length > 0 ? (
-        <div className="view-ddl-editor__errors" role="list">
-          {compileState.errors.map((item, index) => (
-            <button
-              key={`${item.sequence ?? index}-${item.line}-${item.column}-${item.message}`}
-              type="button"
-              className="view-ddl-editor__error"
-              role="listitem"
-              onClick={() => revealPlsqlCompileError(item.line, item.column)}
-            >
-              <span className="view-ddl-editor__error-loc">
-                {item.line}:{item.column}
-              </span>
-              <span className="view-ddl-editor__error-msg">{item.message}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {showCompilePanel && compileState.status === "failed" && compileState.message ? (
-        <div className="view-ddl-editor__errors" role="alert">
-          <div className="view-ddl-editor__error view-ddl-editor__error--static">
-            {compileState.message}
+      {showCompileErrors ? (
+        <div className="view-ddl-editor__errors-panel">
+        {showCompilePanel && compileState.errors.length > 0 ? (
+          <div className="view-ddl-editor__errors" role="list">
+            {compileState.errors.map((item, index) => (
+              <button
+                key={`${item.sequence ?? index}-${item.line}-${item.column}-${item.message}`}
+                type="button"
+                className="view-ddl-editor__error"
+                role="listitem"
+                onClick={() => revealPlsqlCompileError(item.line, item.column)}
+              >
+                <span className="view-ddl-editor__error-loc">
+                  {item.line}:{item.column}
+                </span>
+                <span className="view-ddl-editor__error-msg">{item.message}</span>
+              </button>
+            ))}
           </div>
+        ) : null}
+        {showCompilePanel && compileState.status === "failed" && compileState.message ? (
+          <div className="view-ddl-editor__errors" role="alert">
+            <div className="view-ddl-editor__error view-ddl-editor__error--static">
+              {compileState.message}
+            </div>
+          </div>
+        ) : null}
+          <button
+            type="button"
+            className="view-ddl-editor__errors-close"
+            title={t("common.close")}
+            aria-label={t("common.close")}
+            onClick={() => setDismissedCompileState(compileState)}
+          >
+            <Codicon name="close" />
+          </button>
         </div>
       ) : null}
       <div className="view-ddl-editor__body">

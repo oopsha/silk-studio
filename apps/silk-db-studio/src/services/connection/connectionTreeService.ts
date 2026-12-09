@@ -2,6 +2,7 @@ import type {
   ConnectionMetadataResult,
   FoundMetadataObject,
   MetadataGroup,
+  MetadataObject,
   MetadataSchema,
 } from "@silk-studio/db-protocol";
 import { bridgeListMetadata } from "./connectionBridge";
@@ -27,6 +28,8 @@ export type SchemaTreeNode = {
    * indexes/triggers/etc.
    */
   detail?: "lite" | "full";
+  /** Oracle: invalid objects for the Explorer's "Invalid objects" node — see `MetadataSchema`. */
+  invalidObjects?: MetadataObject[];
 };
 
 export type CatalogTreeNode = {
@@ -205,6 +208,99 @@ class ConnectionTreeServiceImpl {
       this.searchObjects.clear();
       this.searchTokens.clear();
       this.explorerFilters.clear();
+    }
+    this.fireDidChange();
+  }
+
+  /** The schema node as currently cached (any status), or undefined when not in the tree. */
+  findSchema(
+    profileId: string,
+    schemaName: string,
+    catalogName?: string,
+  ): SchemaTreeNode | undefined {
+    catalogName = this.resolveCatalog(profileId, catalogName);
+    const cache = this.caches.get(profileId);
+    if (!cache) return undefined;
+    const schemas =
+      cache.catalogs.length > 0
+        ? cache.catalogs.find(
+            (catalog) => catalog.name.toLowerCase() === catalogName?.toLowerCase(),
+          )?.schemas ?? []
+        : cache.schemas;
+    return schemas.find((schema) => schema.name.toLowerCase() === schemaName.toLowerCase());
+  }
+
+  /**
+   * Updates the invalid markers of just the given objects in one loaded schema (Oracle, after a
+   * recompile — see `ConnectionCompileResult.affectedObjects`), instead of reloading the schema:
+   * matching rows in the regular groups get/lose their badge, and the "Invalid objects" list
+   * gains/loses them. Objects not in `updates` keep their current state.
+   */
+  applyObjectValidity(
+    profileId: string,
+    schemaName: string,
+    updates: readonly MetadataObject[],
+    catalogName?: string,
+  ): void {
+    if (updates.length === 0) return;
+    catalogName = this.resolveCatalog(profileId, catalogName);
+    const cache = this.caches.get(profileId);
+    if (!cache) return;
+    const keyOf = (object: MetadataObject) => `${object.kind} ${object.name}`;
+    const byKey = new Map(updates.map((update) => [keyOf(update), update]));
+    const patchObject = (object: MetadataObject): MetadataObject => {
+      const update = byKey.get(keyOf(object));
+      if (!update) return object;
+      if (!update.invalid) {
+        const { invalid: _invalid, invalidTypes: _types, invalidErrors: _errors, ...rest } = object;
+        return rest;
+      }
+      return {
+        ...object,
+        invalid: true,
+        invalidTypes: update.invalidTypes,
+        invalidErrors: update.invalidErrors,
+      };
+    };
+    const patchSchema = (schema: SchemaTreeNode): SchemaTreeNode => {
+      if (schema.name.toLowerCase() !== schemaName.toLowerCase() || schema.status !== "loaded") {
+        return schema;
+      }
+      const invalidObjects = schema.invalidObjects
+        ? [
+            ...schema.invalidObjects.filter((object) => !byKey.has(keyOf(object))),
+            ...updates
+              .filter((update) => update.invalid)
+              .map((update) => ({
+                name: update.name,
+                kind: update.kind,
+                invalid: true,
+                invalidTypes: update.invalidTypes,
+                invalidErrors: update.invalidErrors,
+              })),
+          ].sort((a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind))
+        : undefined;
+      return {
+        ...schema,
+        groups: schema.groups.map((group) => ({
+          ...group,
+          objects: group.objects.map(patchObject),
+        })),
+        invalidObjects,
+      };
+    };
+    if (cache.catalogs.length > 0) {
+      if (!catalogName) return;
+      this.caches.set(profileId, {
+        ...cache,
+        catalogs: cache.catalogs.map((catalog) =>
+          catalog.name.toLowerCase() === catalogName.toLowerCase()
+            ? { ...catalog, schemas: catalog.schemas.map(patchSchema) }
+            : catalog,
+        ),
+      });
+    } else {
+      this.caches.set(profileId, { ...cache, schemas: cache.schemas.map(patchSchema) });
     }
     this.fireDidChange();
   }
@@ -546,6 +642,7 @@ class ConnectionTreeServiceImpl {
         (item) => item.name.toLowerCase() === schemaName.toLowerCase(),
       );
       const groups = loaded?.groups ?? [];
+      const invalidObjects = loaded?.invalidObjects;
       this.caches.set(profileId, {
         status: "loaded",
         errorMessage: null,
@@ -559,6 +656,7 @@ class ConnectionTreeServiceImpl {
                   status: "loaded",
                   errorMessage: null,
                   groups,
+                  invalidObjects,
                   detail: includeSecondaryKinds ? "full" : "lite",
                 }
               : item,
@@ -647,6 +745,7 @@ class ConnectionTreeServiceImpl {
         (item) => item.name.toLowerCase() === schemaName.toLowerCase(),
       );
       const groups = loaded?.groups ?? [];
+      const invalidObjects = loaded?.invalidObjects;
       this.caches.set(profileId, {
         status: "loaded",
         errorMessage: null,
@@ -668,6 +767,7 @@ class ConnectionTreeServiceImpl {
                       status: "loaded" as const,
                       errorMessage: null,
                       groups,
+                      invalidObjects,
                       detail: includeSecondaryKinds ? "full" : "lite",
                     }
                   : entry,

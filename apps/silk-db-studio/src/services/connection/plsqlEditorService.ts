@@ -5,7 +5,7 @@ import { ConnectionService } from "./connectionService";
 import { EditorConnectionBindingService } from "./editorConnectionBindingService";
 import type { ExplorerObjectRef } from "./explorerObjectActions";
 import {
-  buildPlsqlTabLabel,
+  buildPlsqlTabTitle,
   PLSQL_SOURCE_LOADING,
   plsqlEditorUri,
   type PlsqlEditorRef,
@@ -93,12 +93,7 @@ export function openPlsqlObjectSource(
   };
 
   const uri = plsqlEditorUri(editorRef);
-  const label = buildPlsqlTabLabel(
-    ref.schemaName,
-    ref.object.name,
-    ref.object.kind,
-    packageBody,
-  );
+  const label = buildPlsqlTabTitle(ref.object.name, ref.object.kind, packageBody);
 
   const tabId = EditorService.openEditor({
     uri,

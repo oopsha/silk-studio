@@ -9,6 +9,9 @@
 }
 
 .view-ddl-editor__banner {
+  /* Same height with or without the 24px action buttons, so switching tabs doesn't shift. */
+  box-sizing: border-box;
+  min-height: 33px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -68,7 +71,7 @@
   max-height: 140px;
   overflow: auto;
   border-bottom: 1px solid var(--color-border);
-  background-color: #1e1e1e;
+  background-color: var(--color-surface);
 }
 
 .view-ddl-editor__error {
@@ -94,6 +97,18 @@
   background-color: rgba(255, 255, 255, 0.06);
 }
 
+:root[data-color-theme="light"] .view-ddl-editor__error {
+  border-bottom-color: rgba(0, 0, 0, 0.06);
+}
+
+:root[data-color-theme="light"] .view-ddl-editor__error:not(.view-ddl-editor__error--static):hover {
+  background-color: rgba(0, 0, 0, 0.04);
+}
+
+:root[data-color-theme="light"] .view-ddl-editor__error-loc {
+  color: #8b2f88;
+}
+
 .view-ddl-editor__error--static {
   cursor: default;
 }
@@ -117,4 +132,35 @@
 .view-ddl-editor__body {
   flex: 1;
   min-height: 0;
+}
+
+.view-ddl-editor__errors-panel {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.view-ddl-editor__errors-close {
+  position: absolute;
+  top: 2px;
+  right: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-text-muted, inherit);
+  cursor: pointer;
+}
+
+.view-ddl-editor__errors-close:hover {
+  background-color: var(--color-hover, rgba(128, 128, 128, 0.2));
+  color: var(--color-text, inherit);
+}
+
+.view-ddl-editor__errors-panel .view-ddl-editor__error {
+  padding-right: 44px;
 }

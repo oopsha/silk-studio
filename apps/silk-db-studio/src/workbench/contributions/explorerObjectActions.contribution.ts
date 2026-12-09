@@ -31,8 +31,13 @@ import { openCreateViewDraft } from "../../services/connection/createViewDraftSe
 import {
   EXPLORER_COMMANDS,
   formatQualifiedName,
+  type ExplorerInvalidObjectsRef,
   type ExplorerObjectRef,
 } from "../../services/connection/explorerObjectActions";
+import {
+  recompileInvalidObject,
+  recompileInvalidObjects,
+} from "../../services/connection/invalidObjectCompileService";
 
 CommandsRegistry.registerCommand(
   EXPLORER_COMMANDS.newTable,
@@ -183,6 +188,34 @@ CommandsRegistry.registerCommand(
     const target = args[0] as ExplorerObjectRef | undefined;
     if (!target) return;
     openPlsqlObjectSource(target, { packageBody: true });
+  },
+);
+
+CommandsRegistry.registerCommand(
+  EXPLORER_COMMANDS.recompileObject,
+  async (...args: unknown[]) => {
+    const target = args[0] as ExplorerObjectRef | undefined;
+    if (!target) return;
+    await recompileInvalidObject(
+      target.profileId,
+      target.schemaName,
+      target.object,
+      target.catalogName,
+    );
+  },
+);
+
+CommandsRegistry.registerCommand(
+  EXPLORER_COMMANDS.recompileInvalidObjects,
+  async (...args: unknown[]) => {
+    const target = args[0] as ExplorerInvalidObjectsRef | undefined;
+    if (!target?.profileId || !target.schemaName) return;
+    await recompileInvalidObjects(
+      target.profileId,
+      target.schemaName,
+      target.objects,
+      target.catalogName,
+    );
   },
 );
 
