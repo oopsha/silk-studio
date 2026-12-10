@@ -147,6 +147,11 @@ export function endsWithCommit(sql: string): boolean {
   return /(^|[;\r\n])\s*commit(\s+(work|transaction|tran))?[\s;]*$/i.test(codeOnly(sql));
 }
 
+/** True for an Oracle anonymous block (`BEGIN ...` / `DECLARE ...`). */
+export function isPlsqlBlockSql(sql: string): boolean {
+  return /^(declare|begin)\b/i.test(stripLeadingComments(sql).trimStart());
+}
+
 export function isDdlSql(sql: string): boolean {
   return DDL_SQL_PATTERN.test(stripLeadingComments(sql));
 }

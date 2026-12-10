@@ -113,6 +113,34 @@ async function openTransactionCount(connectionId: string): Promise<number | null
   }
 }
 
+/**
+ * Whether the Oracle session has an open transaction. Used after anonymous blocks, where a
+ * procedure call may write without any write keyword in the SQL text. Answers true when it
+ * cannot be read, so uncommitted changes are never hidden.
+ */
+export async function hasOpenOracleTransaction(connectionId: string): Promise<boolean> {
+  try {
+    const payload = await invokeJdbcCommand<{ rows?: unknown[][] }>(
+      "query_execute",
+      {
+        connectionId,
+        sql: "SELECT DBMS_TRANSACTION.LOCAL_TRANSACTION_ID FROM DUAL",
+        maxRows: 1,
+        queryTimeoutSec: ConfigurationService.getValue("database.queryTimeoutSec"),
+        autoCommit: false,
+        readOnly: ConfigurationService.getValue("database.readOnly"),
+        binds: null,
+      },
+      connectionId,
+    );
+    const row = payload?.rows?.[0];
+    return row ? Boolean(row[0]) : true;
+  } catch (error) {
+    console.warn("[silk.transaction] could not read the transaction id", connectionId, error);
+    return true;
+  }
+}
+
 /** The database holds nothing pending any more: drop the indicator without sending a commit. */
 function markCommitted(connectionId: string): void {
   ConnectionTransactionService.clear(connectionId);
