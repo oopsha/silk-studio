@@ -20,7 +20,9 @@ export type CreateProgress = {
   totalEntries: number;
 };
 
-export type CreateResult = { path: string; entries: number; size: number };
+/** A file that changed while compressing (included), or was left out. */
+export type CreateIssue = { path: string; kind: "changed" | "deleted" | "inUse" };
+export type CreateResult = { path: string; entries: number; size: number; issues: CreateIssue[] };
 
 export function listArchive(path: string): Promise<ArchiveListing> {
   return invoke("archive_list", { path });

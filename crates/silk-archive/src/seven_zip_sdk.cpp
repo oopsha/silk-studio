@@ -47,6 +47,14 @@ using SilkZipProgress = int (*)(std::uint64_t, std::uint64_t, std::uint32_t,
                                 std::uint32_t, void *);
 using SilkZipListedEntry = int (*)(const char *, std::uint64_t, int, int, int, void *);
 
+// What happened to a file whose turn came after the archive was started.
+enum : std::uint8_t {
+  kSilkFileUnchanged = 0,
+  kSilkFileChanged = 1,  // compressed with its new content
+  kSilkFileDeleted = 2,  // left out
+  kSilkFileInUse = 3,    // left out: another program holds it open for writing
+};
+
 struct SilkZipFileTiming {
   std::uint64_t opened_us;
   std::uint64_t released_us;
@@ -156,9 +164,11 @@ class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
  public:
   SilkZipUpdateCallback(const std::vector<ZipItem> *items, UString password,
                         std::uint64_t total_bytes, SilkZipProgress progress,
-                        void *progress_context, SilkZipFileTiming *timings)
+                        void *progress_context, SilkZipFileTiming *timings,
+                        std::uint8_t *states = nullptr)
       : items_(items), password_(std::move(password)), total_bytes_(total_bytes),
-        progress_(progress), progress_context_(progress_context), timings_(timings) {
+        progress_(progress), progress_context_(progress_context), timings_(timings),
+        states_(states) {
     // Folders need no reading; they count as done from the start.
     for (const ZipItem &item : *items_)
       if (item.is_directory) ++directories_;
@@ -262,7 +272,16 @@ class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
     CInFileStream *stream_spec = new CInFileStream;
     CMyComPtr<ISequentialInStream> stream_local(stream_spec);
     if (aborted_.load()) return E_ABORT;
-    if (!stream_spec->Open(item.source_path)) return E_FAIL;
+    if (!stream_spec->Open(item.source_path)) {
+      const std::uint8_t reason = open_failure_reason();
+      if (!states_ || reason == kSilkFileUnchanged) return E_FAIL;
+      // S_FALSE makes the SDK leave this entry out and carry on with the rest.
+      states_[index] = reason;
+      read_bytes_ += item.size;
+      ++read_entries_;
+      return S_FALSE;
+    }
+    if (states_ && differs_from_listing(stream_spec, item)) states_[index] = kSilkFileChanged;
     if (timings_) timings_[index].opened_us = elapsed_us();
     stream_spec->CallbackRef = index;
     stream_spec->Callback = this;
@@ -289,6 +308,32 @@ class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
   }
 
  private:
+  // Why the last open failed, or `kSilkFileUnchanged` for a failure that must stop the job.
+  static std::uint8_t open_failure_reason() {
+#ifdef _WIN32
+    const DWORD error = ::GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return kSilkFileDeleted;
+    if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION) return kSilkFileInUse;
+#else
+    if (errno == ENOENT) return kSilkFileDeleted;
+#endif
+    return kSilkFileUnchanged;
+  }
+
+  // Whether the opened file has another size or time than when the inputs were listed.
+  static bool differs_from_listing(CInFileStream *file, const ZipItem &item) {
+    UInt64 size = 0;
+    FILETIME modified{};
+    if (static_cast<IStreamGetProps *>(file)->GetProps(&size, nullptr, nullptr, &modified,
+                                                       nullptr) != S_OK)
+      return false;
+    const UInt64 ticks =
+        (static_cast<UInt64>(modified.dwHighDateTime) << 32) | modified.dwLowDateTime;
+    const std::int64_t seconds =
+        static_cast<std::int64_t>(ticks / 10000000ULL) - 11644473600LL;
+    return size != item.size || (item.modified_seconds > 0 && seconds != item.modified_seconds);
+  }
+
   std::uint64_t elapsed_us() const {
     // Zero indicates that the stream event was never observed.
     return 1 + std::chrono::duration_cast<std::chrono::microseconds>(
@@ -301,6 +346,8 @@ class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
   SilkZipProgress progress_;
   void *progress_context_;
   SilkZipFileTiming *timings_;
+  // One `kSilkFile...` per item; null when a file that cannot be opened must stop the job.
+  std::uint8_t *states_;
   const std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
   std::uint32_t directories_ = 0;
   std::atomic<std::uint32_t> read_entries_{0};
@@ -404,7 +451,8 @@ extern "C" int silk_7zip_create_archive(std::uint32_t format,
                                      std::uint64_t total_bytes,
                                      SilkZipProgress progress,
                                      void *progress_context,
-                                     SilkZipFileTiming *timings) {
+                                     SilkZipFileTiming *timings,
+                                     std::uint8_t *states) {
   if (!output_path || (!inputs && input_count != 0)) return static_cast<int>(E_INVALIDARG);
 
   std::vector<ZipItem> items;
@@ -489,7 +537,9 @@ extern "C" int silk_7zip_create_archive(std::uint32_t format,
 
   const UString password_string = from_utf8(password ? password : "");
   SilkZipUpdateCallback *callback_spec = new SilkZipUpdateCallback(
-      &items, password_string, total_bytes, progress, progress_context, timings);
+      &items, password_string, total_bytes, progress, progress_context, timings,
+      // XZ holds exactly one file: without it there is nothing to write.
+      format == 2 ? nullptr : states);
   CMyComPtr<IArchiveUpdateCallback> callback = callback_spec;
   // The SDK calls back only when it writes an entry, which can pause for a long time (see
   // `report`); a ticker keeps the progress (and a cancel request) moving in between.

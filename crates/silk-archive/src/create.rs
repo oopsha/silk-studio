@@ -25,6 +25,7 @@ unsafe extern "C" {
         progress: Option<SdkProgressCallback>,
         progress_context: *mut c_void,
         timings: *mut SdkFileTiming,
+        states: *mut u8,
     ) -> c_int;
     fn silk_7zip_gzip_file(
         input_path: *const c_char,
@@ -143,6 +144,41 @@ pub struct CreateResult {
     pub path: String,
     pub entries: usize,
     pub size: u64,
+    /// Files that changed, disappeared or could not be opened while the archive was made.
+    pub issues: Vec<CreateIssue>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateIssue {
+    pub path: String,
+    pub kind: CreateIssueKind,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CreateIssueKind {
+    /// Included, with the content it had when its turn came.
+    Changed,
+    /// Left out: it no longer existed.
+    Deleted,
+    /// Left out: another program held it open for writing.
+    InUse,
+}
+
+fn issue(path: &Path, kind: CreateIssueKind) -> CreateIssue {
+    CreateIssue {
+        path: path.to_string_lossy().into_owned(),
+        kind,
+    }
+}
+
+/// How many of `issues` are files that did not make it into the archive.
+fn left_out(issues: &[CreateIssue]) -> usize {
+    issues
+        .iter()
+        .filter(|issue| issue.kind != CreateIssueKind::Changed)
+        .count()
 }
 
 struct SourceEntry {
@@ -1347,7 +1383,7 @@ fn create_with_7zip_sdk<F: FnMut(CreateProgress)>(
     cancelled: &AtomicBool,
     on_progress: &mut F,
     diagnostics: Option<&mut ZipDiagnostics>,
-) -> Result<(), String> {
+) -> Result<Vec<CreateIssue>, String> {
     let output_path = c_string(
         temporary_path
             .to_str()
@@ -1397,6 +1433,7 @@ fn create_with_7zip_sdk<F: FnMut(CreateProgress)>(
     let mut timings = diagnostics
         .as_ref()
         .map(|_| vec![SdkFileTiming::default(); inputs.len()]);
+    let mut states = vec![0u8; inputs.len()];
     let sdk_started_at = Instant::now();
     let status = unsafe {
         silk_7zip_create_archive(
@@ -1412,6 +1449,7 @@ fn create_with_7zip_sdk<F: FnMut(CreateProgress)>(
             Some(sdk_progress::<F>),
             (&mut context as *mut SdkProgressContext<'_, F>).cast(),
             timings.as_mut().map_or(std::ptr::null_mut(), Vec::as_mut_ptr),
+            states.as_mut_ptr(),
         )
     };
     if let (Some(diagnostics), Some(timings)) = (diagnostics, timings) {
@@ -1447,19 +1485,20 @@ fn create_with_7zip_sdk<F: FnMut(CreateProgress)>(
     if cancelled.load(Ordering::Relaxed) {
         return Err("압축 작업이 취소되었습니다.".into());
     }
-    for source in sources.iter().filter(|source| !source.directory) {
-        if fs::metadata(&source.path)
-            .map_err(|error| error.to_string())?
-            .len()
-            != source.size
-        {
-            return Err(format!(
-                "압축 중 파일 크기가 변경되었습니다: {}",
-                source.path.display()
-            ));
-        }
-    }
-    Ok(())
+    let issues = sources
+        .iter()
+        .zip(states)
+        .filter_map(|(source, state)| {
+            let kind = match state {
+                1 => CreateIssueKind::Changed,
+                2 => CreateIssueKind::Deleted,
+                3 => CreateIssueKind::InUse,
+                _ => return None,
+            };
+            Some(issue(&source.path, kind))
+        })
+        .collect();
+    Ok(issues)
 }
 
 fn write_split_zip<F: FnMut(CreateProgress)>(
@@ -1478,7 +1517,7 @@ fn write_split_zip<F: FnMut(CreateProgress)>(
         "source-{}.zip",
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    create_with_7zip_sdk(
+    let issues = create_with_7zip_sdk(
         ArchiveFormat::Zip,
         &sources,
         &staged_zip,
@@ -1489,18 +1528,6 @@ fn write_split_zip<F: FnMut(CreateProgress)>(
         &mut on_progress,
         diagnostics,
     )?;
-    for source in sources.iter().filter(|source| !source.directory) {
-        if fs::metadata(&source.path)
-            .map_err(|error| error.to_string())?
-            .len()
-            != source.size
-        {
-            return Err(format!(
-                "압축 중 파일 크기가 변경되었습니다: {}",
-                source.path.display()
-            ));
-        }
-    }
     if cancelled.load(Ordering::Relaxed) {
         return Err("압축 작업이 취소되었습니다.".into());
     }
@@ -1516,8 +1543,9 @@ fn write_split_zip<F: FnMut(CreateProgress)>(
     let size = commit_split_outputs(&stage.0, output_path)?;
     Ok(CreateResult {
         path: output_path.to_string_lossy().into_owned(),
-        entries: sources.len(),
+        entries: sources.len() - left_out(&issues),
         size,
+        issues,
     })
 }
 
@@ -1622,7 +1650,7 @@ fn write_split_seven_zip<F: FnMut(CreateProgress)>(
         "source-{}.7z",
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    create_with_7zip_sdk(
+    let issues = create_with_7zip_sdk(
         ArchiveFormat::SevenZip,
         &sources,
         &staged,
@@ -1633,18 +1661,6 @@ fn write_split_seven_zip<F: FnMut(CreateProgress)>(
         &mut on_progress,
         None,
     )?;
-    for source in sources.iter().filter(|source| !source.directory) {
-        if fs::metadata(&source.path)
-            .map_err(|error| error.to_string())?
-            .len()
-            != source.size
-        {
-            return Err(format!(
-                "압축 중 파일 크기가 변경되었습니다: {}",
-                source.path.display()
-            ));
-        }
-    }
     on_progress(CreateProgress {
         phase: "finalizing".into(),
         completed_bytes: total_bytes,
@@ -1693,8 +1709,9 @@ fn write_split_seven_zip<F: FnMut(CreateProgress)>(
     }
     Ok(CreateResult {
         path: parent.join(format!("{output_name}.001")).to_string_lossy().into_owned(),
-        entries: sources.len(),
+        entries: sources.len() - left_out(&issues),
         size: total_size,
+        issues,
     })
 }
 
@@ -1908,6 +1925,7 @@ pub fn create_archive_entries_known<F: FnMut(CreateProgress)>(
     let mut metadata_list = read_all_metadata(inputs, known, cancelled, &mut on_progress)?.into_iter();
     let mut sources = Vec::new();
     let mut names = HashSet::new();
+    let mut vanished = Vec::new();
     for input in inputs {
         if cancelled.load(Ordering::Relaxed) {
             return Err("압축 작업이 취소되었습니다.".into());
@@ -1926,7 +1944,16 @@ pub fn create_archive_entries_known<F: FnMut(CreateProgress)>(
                 "압축 항목이 중복되거나 최대 개수를 초과합니다: {name}"
             ));
         }
-        let stat = metadata_list.next().ok_or("입력 항목을 읽지 못했습니다.")??;
+        let stat = match metadata_list.next().ok_or("입력 항목을 읽지 못했습니다.")? {
+            Ok(stat) => stat,
+            Err(error) => match &input.source_path {
+                Some(path) if matches!(path.try_exists(), Ok(false)) => {
+                    vanished.push(issue(path, CreateIssueKind::Deleted));
+                    continue;
+                }
+                _ => return Err(error),
+            },
+        };
         let directory = stat.is_none_or(|value| value.directory);
         sources.push(SourceEntry {
             path: input.source_path.clone().unwrap_or_default(),
@@ -1954,7 +1981,7 @@ pub fn create_archive_entries_known<F: FnMut(CreateProgress)>(
             parent = prefix;
         }
     }
-    write_archive(
+    let mut result = write_archive(
         format,
         sources,
         output_path,
@@ -1964,7 +1991,9 @@ pub fn create_archive_entries_known<F: FnMut(CreateProgress)>(
         cancelled,
         on_progress,
         diagnostics,
-    )
+    )?;
+    result.issues.splice(0..0, vanished);
+    Ok(result)
 }
 
 fn output_extension_matches(format: ArchiveFormat, output_path: &Path) -> bool {
@@ -2036,10 +2065,14 @@ fn write_gzip<F: FnMut(CreateProgress)>(
     let temporary = temporary_path(output_path)?;
     let cleanup = TemporaryOutput(temporary.clone());
     let entries = sources.len();
+    let mut issues = Vec::new();
     if format == ArchiveFormat::Gz {
         let source = &sources[0];
         let name = source.archive_path.rsplit('/').next().unwrap_or(&source.archive_path);
         let modified_seconds = source.modified;
+        if fs::metadata(&source.path).is_ok_and(|metadata| metadata.len() != source.size) {
+            issues.push(issue(&source.path, CreateIssueKind::Changed));
+        }
         gzip_file(
             &source.path,
             &temporary,
@@ -2050,20 +2083,12 @@ fn write_gzip<F: FnMut(CreateProgress)>(
             cancelled,
             &mut on_progress,
         )?;
-        if fs::metadata(&source.path).map_err(|error| error.to_string())?.len()
-            != source.size
-        {
-            return Err(format!(
-                "압축 중 파일 크기가 변경되었습니다: {}",
-                source.path.display()
-            ));
-        }
     } else {
         let stage = temporary_directory(output_path)?;
         let tar = stage.0.join("source.tar");
         // Reading the sources into the tar stage is the cheap first fifth of the work.
         let tar_share = total_bytes / 5;
-        create_with_7zip_sdk(
+        issues = create_with_7zip_sdk(
             ArchiveFormat::Tar,
             &sources,
             &tar,
@@ -2116,8 +2141,9 @@ fn write_gzip<F: FnMut(CreateProgress)>(
         .len();
     Ok(CreateResult {
         path: output_path.to_string_lossy().into_owned(),
-        entries,
+        entries: entries - left_out(&issues),
         size,
+        issues,
     })
 }
 
@@ -2273,7 +2299,7 @@ fn write_archive<F: FnMut(CreateProgress)>(
     if cancelled.load(Ordering::Relaxed) {
         return Err("압축 작업이 취소되었습니다.".into());
     }
-    create_with_7zip_sdk(
+    let issues = create_with_7zip_sdk(
         format,
         &sources,
         &temporary,
@@ -2298,7 +2324,8 @@ fn write_archive<F: FnMut(CreateProgress)>(
         .len();
     Ok(CreateResult {
         path: output_path.to_string_lossy().into_owned(),
-        entries: sources.len(),
+        entries: sources.len() - left_out(&issues),
         size,
+        issues,
     })
 }

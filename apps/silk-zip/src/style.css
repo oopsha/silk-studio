@@ -53,6 +53,10 @@ button, select { font:inherit; color:inherit; }
 .zip-progress-track > div { height:100%; background:var(--color-focus-border); transition:width 120ms linear; }
 .zip-progress-detail { color:var(--color-description); font-size:12px; }
 .zip-complete-path { overflow-wrap:anywhere; font-size:12px; }
+.zip-complete-issues { flex-shrink:0; max-height:150px;overflow:auto; padding:6px 8px; border:1px solid var(--color-border); border-radius:4px; font-size:12px; user-select:text; }
+.zip-complete-issues strong { display:block; font-weight:600; }
+.zip-complete-issues ul { margin:2px 0 6px; padding-left:16px; overflow-wrap:anywhere; color:var(--color-description); }
+.zip-complete-issues ul:last-child { margin-bottom:0; }
 @media (max-width: 800px) {
   .zip-create-settings { grid-template-columns:1fr; }
 }

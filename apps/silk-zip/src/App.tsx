@@ -4,6 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { isTauri } from "@tauri-apps/api/core";
 // The version shown in the About dialog comes from package.json, which is bumped with each release.
 import packageInfo from "../package.json";
+import { CompressionIssues } from "./components/CompressionIssues";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import ActivityBar from "@silk-studio/workbench/components/layout/ActivityBar/index.ts";
 import type { ActivityViewContribution } from "@silk-studio/workbench/services/view/viewService.ts";
@@ -174,6 +175,11 @@ function App() {
   const page = usePage();
   const pageRef = useRef(page);
   pageRef.current = page;
+  // A settings page replaces the explorer; the folder that was open comes back with it.
+  useEffect(() => {
+    if (page && archive) setStartFolder(lastFolders.current.get(archive.path) ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
   const [settingsOpen, setSettingsOpen] = useState(true);
   const busy = useRef(false);
   const creating = useRef(false);
@@ -787,11 +793,21 @@ function App() {
   // "Compress each": the items still waiting after the one being compressed.
   const [eachQueue, setEachQueue] = useState<string[]>([]);
   const [eachRunning, setEachRunning] = useState(false);
+  // Left-out and changed files of the archives already done, listed with the last result.
+  const eachIssues = useRef<CreateResult["issues"]>([]);
   useEffect(() => {
     if (!eachRunning) return;
-    if (compressionError) { setEachRunning(false); return; }
+    if (compressionError) { setEachRunning(false); eachIssues.current = []; return; }
     if (!completedArchive) return;
-    if (eachQueue.length === 0) { setEachRunning(false); return; }
+    if (eachQueue.length === 0) {
+      setEachRunning(false);
+      if (eachIssues.current.length > 0) {
+        setCompletedArchive({ ...completedArchive, issues: [...eachIssues.current, ...completedArchive.issues] });
+        eachIssues.current = [];
+      }
+      return;
+    }
+    eachIssues.current.push(...completedArchive.issues);
     const [next, ...rest] = eachQueue;
     setEachQueue(rest);
     setCompletedArchive(null);
@@ -1014,6 +1030,7 @@ function App() {
             <p>{completedArchive.entries.toLocaleString()}{tr("개 항목을 압축했습니다. (")}{formatFileSize(completedArchive.size)})</p>
             <p>{tr("소요 시간")}{" "}{formatElapsedTime(completedArchive.elapsedMs)}</p>
             <p className="zip-complete-path" title={completedArchive.path}>{completedArchive.path}</p>
+            <CompressionIssues issues={completedArchive.issues} />
             <footer>
               <button className="zip-button" onClick={() => { void openCompletedFolder(); }}>{tr("폴더 열기")}</button>
               <button className="zip-button" onClick={() => setCompletedArchive(null)}>{tr("닫기")}</button>
