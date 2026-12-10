@@ -5,6 +5,7 @@ import { formatErrorMessage } from "../formatErrorMessage";
 import { ConfirmDialogService } from "../ui/confirmDialogService";
 import { bridgeCommit, bridgeRollback } from "./connectionBridge";
 import { ConnectionService } from "./connectionService";
+import type { ConnectionDriverId } from "./connectionTypes";
 import { invokeJdbcCommand } from "./jdbcInvoke";
 import { QueryResultQueryService } from "../query/queryResultQueryService";
 import { containsCommit, endsWithCommit } from "../query/sqlGuard";
@@ -113,18 +114,35 @@ async function openTransactionCount(connectionId: string): Promise<number | null
   }
 }
 
+/** One row, one value: non-empty and not "0" means the session has uncommitted changes. */
+const UNCOMMITTED_CHANGES_SQL: Partial<Record<ConnectionDriverId, string>> = {
+  oracle: "SELECT DBMS_TRANSACTION.LOCAL_TRANSACTION_ID FROM DUAL",
+  // Null until the transaction writes something (PostgreSQL 10+).
+  postgresql: "SELECT txid_current_if_assigned()",
+  // @@TRANCOUNT is above 0 even for a transaction that changed nothing, so count log records.
+  // Needs VIEW SERVER STATE; without it the changes are assumed pending.
+  sqlserver:
+    "SELECT COUNT(*) FROM sys.dm_tran_session_transactions s " +
+    "JOIN sys.dm_tran_database_transactions d ON d.transaction_id = s.transaction_id " +
+    "WHERE s.session_id = @@SPID AND d.database_transaction_log_record_count > 0",
+};
+
 /**
- * Whether the Oracle session has an open transaction. Used after anonymous blocks, where a
- * procedure call may write without any write keyword in the SQL text. Answers true when it
- * cannot be read, so uncommitted changes are never hidden.
+ * Whether the session holds changes waiting for a commit. Answers true when the database cannot
+ * tell or the check fails, so uncommitted changes are never hidden.
  */
-export async function hasOpenOracleTransaction(connectionId: string): Promise<boolean> {
+export async function hasUncommittedChanges(
+  connectionId: string,
+  driverId: ConnectionDriverId,
+): Promise<boolean> {
+  const sql = UNCOMMITTED_CHANGES_SQL[driverId];
+  if (!sql) return true;
   try {
     const payload = await invokeJdbcCommand<{ rows?: unknown[][] }>(
       "query_execute",
       {
         connectionId,
-        sql: "SELECT DBMS_TRANSACTION.LOCAL_TRANSACTION_ID FROM DUAL",
+        sql,
         maxRows: 1,
         queryTimeoutSec: ConfigurationService.getValue("database.queryTimeoutSec"),
         autoCommit: false,
@@ -134,9 +152,10 @@ export async function hasOpenOracleTransaction(connectionId: string): Promise<bo
       connectionId,
     );
     const row = payload?.rows?.[0];
-    return row ? Boolean(row[0]) : true;
+    if (!row) return true;
+    return Boolean(row[0]) && row[0] !== "0";
   } catch (error) {
-    console.warn("[silk.transaction] could not read the transaction id", connectionId, error);
+    console.warn("[silk.transaction] could not check for uncommitted changes", connectionId, error);
     return true;
   }
 }

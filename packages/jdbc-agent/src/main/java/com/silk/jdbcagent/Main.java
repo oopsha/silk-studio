@@ -1684,6 +1684,12 @@ public final class Main {
       return progress.snapshot();
     }
 
+    private static boolean isWriteOrBlockSql(String sql) {
+      return isWriteSql(sql)
+          || stripLeadingComments(sql).stripLeading().toLowerCase(java.util.Locale.ROOT)
+              .matches("(?s)(begin|declare|call)\\b.*");
+    }
+
     ObjectNode executeQuery(String sql, JsonNode params) throws SQLException {
       Session session = requireSession(params);
 
@@ -1711,6 +1717,11 @@ public final class Main {
 
       JsonNode bindsNode = params.path("binds");
       boolean useBinds = bindsNode.isArray() && bindsNode.size() > 0;
+
+      // Only statements that can run PL/SQL (blocks, calls, DML firing triggers) pay for the
+      // extra round trips.
+      boolean captureOutput = session.dialect instanceof OracleDialect && isWriteOrBlockSql(sql);
+      if (captureOutput) captureOutput = OracleServerOutput.reset(session.connection);
 
       Statement statement =
           useBinds
@@ -1758,6 +1769,15 @@ public final class Main {
         result.put("updateCount", updated);
         result.put("truncated", false);
         result.put("message", "OK. " + updated + " row(s) affected.");
+        if (captureOutput) {
+          String output = OracleServerOutput.read(session.connection);
+          if (output != null) result.put("serverOutput", output);
+        } else if (session.dialect instanceof PostgreSqlDialect
+            || session.dialect instanceof SqlServerDialect
+            || session.dialect instanceof MySqlCompatibleDialect) {
+          String output = ServerWarnings.readUserOutput(statement, session.dialect);
+          if (output != null) result.put("serverOutput", output);
+        }
         return result;
       } finally {
         if (session.activeStatement == statement) {

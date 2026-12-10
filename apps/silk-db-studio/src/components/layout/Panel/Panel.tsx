@@ -335,7 +335,8 @@ export function toStatusLabel(
     case "running":
       return t("workbench.panel.statusRunning");
     case "success":
-      return output || t("workbench.panel.statusSuccess");
+      // Header shows one line; printed server output stays in the log below.
+      return output.split("\n", 1)[0] || t("workbench.panel.statusSuccess");
     case "error":
       return t("workbench.panel.statusError");
     case "cancelled":

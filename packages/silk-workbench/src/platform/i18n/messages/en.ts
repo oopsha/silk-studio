@@ -499,6 +499,21 @@ export const enMessages = {
     be: { commands: { newFile: "New File" } },
   },
   app: {
+    editorMenu: {
+      run: "Run Statement",
+      runScript: "Execute Script",
+      explain: "Explain Plan",
+      compile: "Compile PL/SQL",
+      goToDefinition: "Go to Definition",
+      changeAll: "Change All Occurrences",
+      formatDocument: "Format SQL",
+      formatSelection: "Format Selection",
+      toggleComment: "Toggle Comment",
+      cut: "Cut",
+      copy: "Copy",
+      paste: "Paste",
+      commandPalette: "Command Palette...",
+    },
     dnd: {
       filesOpened: "Opened {n} file(s).",
       filesSkipped: "Skipped {n} unsupported file(s).",
@@ -1252,6 +1267,8 @@ export const enMessages = {
         "Script result: {success} succeeded, {error} failed (ran {executed}/{planned}).",
       scriptSuccessSummary: "Succeeded: {count} batch(es) OK",
       scriptElapsed: "Elapsed: {elapsed}",
+      plsqlExecuted: "Executed.",
+      serverOutput: "Output",
       scriptResultSetSummary: "Result sets: {count} tab(s)",
       scriptStoppedOnError:
         "Stopped: first error. Skipped {count} remaining batch(es).",

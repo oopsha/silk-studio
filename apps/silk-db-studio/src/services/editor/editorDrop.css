@@ -1,0 +1,4 @@
+.silk-drop-caret {
+  margin-left: -1px;
+  border-left: 2px solid var(--color-foreground);
+}

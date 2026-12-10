@@ -214,6 +214,19 @@ function firstNonWhitespaceInRange(
 
 type StatementRange = { start: number; end: number };
 
+/**
+ * Offset after the closing tag of a dollar quote opening at `start`, or null if there is none.
+ * A bare `$$` directly followed by a name is left alone: that is Oracle's `$$PLSQL_UNIT`.
+ */
+function findDollarQuoteEnd(content: string, start: number): number | null {
+  const opening = /^\$(?:[A-Za-z_][A-Za-z0-9_]*\$|\$(?![A-Za-z0-9_]))/.exec(
+    content.slice(start, start + 128),
+  );
+  if (!opening) return null;
+  const close = content.indexOf(opening[0], start + opening[0].length);
+  return close < 0 ? null : close + opening[0].length;
+}
+
 function isWordChar(ch: string): boolean {
   return (
     (ch >= "A" && ch <= "Z") ||
@@ -427,6 +440,15 @@ export function splitSqlStatements(content: string): StatementRange[] {
         ranges.push({ start: i, end: statementEnd });
         resetStatementState(statementEnd);
         i = statementEnd;
+        continue;
+      }
+    }
+
+    // PostgreSQL dollar-quoted body (`$$ ... $$`, `$tag$ ... $tag$`): its `;` are not terminators.
+    if (ch === "$" && (i === 0 || !isWordChar(content[i - 1]))) {
+      const end = findDollarQuoteEnd(content, i);
+      if (end !== null) {
+        i = end;
         continue;
       }
     }

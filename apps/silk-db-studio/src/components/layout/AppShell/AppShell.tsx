@@ -77,6 +77,11 @@ import {
   SILK_EDITOR_DROP_GROUP_ATTR,
 } from "../../../services/dnd/explorerObjectDrag.ts";
 import {
+  insertTextAtDropPoint,
+  showEditorDropCaret,
+} from "../../../services/editor/editorDropService";
+import EditorContextMenu from "../../editor-menu/EditorContextMenu";
+import {
   cancelEditorTabSplitDrag,
   commitEditorTabSplitDrop,
   updateEditorTabSplitHover,
@@ -141,7 +146,7 @@ function AppShell() {
   };
 
   useEffect(() => {
-    setExplorerObjectDropHandler((payload, groupId) => {
+    setExplorerObjectDropHandler((payload, groupId, point) => {
       // Dropping onto an unfocused pane must insert (and focus) there, not
       // wherever focus happened to already be.
       if (groupId) {
@@ -150,13 +155,13 @@ function AppShell() {
       const driverId = payload.profileId
         ? ConnectionService.getProfile(payload.profileId)?.driverId
         : undefined;
-      insertSqlIntoActiveEditor(
-        formatQualifiedName(payload.schemaName, payload.objectName, {
-          databaseName: payload.databaseName,
-          driverId,
-        }),
-      );
-    });
+      const name = formatQualifiedName(payload.schemaName, payload.objectName, {
+        databaseName: payload.databaseName,
+        driverId,
+      });
+      // Insert where it was dropped; views without an editable editor fall back to the cursor.
+      if (!insertTextAtDropPoint(point, name)) insertSqlIntoActiveEditor(name);
+    }, showEditorDropCaret);
     return () => setExplorerObjectDropHandler(null);
   }, []);
 
@@ -525,6 +530,7 @@ function AppShell() {
       <PlsqlSaveDialog />
       <TableStructureSaveDialog />
       <ConfirmDialog />
+      <EditorContextMenu />
       <PlsqlSnapshotDialog />
       <PackagePlsqlSaveDialog />
       <PackagePlsqlHistoryDialog />

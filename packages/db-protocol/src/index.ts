@@ -545,6 +545,8 @@ export type QueryResultPayload = {
   rowCount: number;
   updateCount: number | null;
   message: string;
+  /** Lines the SQL itself printed (DBMS_OUTPUT, PRINT, RAISE NOTICE), newline separated. */
+  serverOutput?: string;
   /** JDBC metadata aligned with `columns`. Optional for agents from before typed results. */
   columnTypes?: QueryResultColumnType[];
   /** True for a cell whose text was shortened for the grid preview. */
@@ -571,6 +573,7 @@ export function isQueryResultPayload(
     typeof record.rowCount === "number" &&
     (record.updateCount === null || typeof record.updateCount === "number") &&
     typeof record.message === "string" &&
+    (record.serverOutput === undefined || typeof record.serverOutput === "string") &&
     (record.truncated === undefined || typeof record.truncated === "boolean") &&
     (record.columnTypes === undefined ||
       (Array.isArray(record.columnTypes) &&

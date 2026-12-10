@@ -1,5 +1,6 @@
 import { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
+import { EditorContextMenuService } from "./editorContextMenuService";
 import { ConfigurationService } from "@silk-studio/workbench/platform/configuration/configurationService.ts";
 // @ts-expect-error Monaco's internal configuration registry has no public declarations.
 import { Registry } from "monaco-editor/esm/vs/platform/registry/common/platform.js";
@@ -38,6 +39,15 @@ const findInSelectionOptions = () => ({
   find: { autoFindInSelection: ConfigurationService.getValue("editor.find.autoFindInSelection") },
 });
 monaco.editor.onDidCreateEditor((editor) => editor.updateOptions(findInSelectionOptions()));
+
+// Replace Monaco's built-in right-click menu with the app's own (translated, with DB actions).
+monaco.editor.onDidCreateEditor((editor) => {
+  editor.updateOptions({ contextmenu: false });
+  editor.onContextMenu(({ event }) => {
+    event.preventDefault();
+    EditorContextMenuService.open({ editor, top: event.posy, left: event.posx });
+  });
+});
 let appliedAutoFindInSelection = ConfigurationService.getValue("editor.find.autoFindInSelection");
 ConfigurationService.onDidChange(() => {
   const next = ConfigurationService.getValue("editor.find.autoFindInSelection");
