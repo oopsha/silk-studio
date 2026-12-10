@@ -14,7 +14,11 @@ import { formatErrorMessage, reportError } from "../formatErrorMessage";
 import { bridgeRollback } from "../connection/connectionBridge";
 import { invokeJdbcCommand } from "../connection/jdbcInvoke";
 import { ConnectionService } from "../connection/connectionService";
-import { ConnectionTransactionService, handleScriptCommit } from "../connection/connectionTransactionService";
+import {
+  ConnectionTransactionService,
+  handleScriptCommit,
+  hasOpenOracleTransaction,
+} from "../connection/connectionTransactionService";
 import { EditorConnectionBindingService } from "../connection/editorConnectionBindingService";
 import { driverAutoCommitsDdl, resolveActiveDriverId } from "../sql/sqlDialect";
 import { QueryHistoryService } from "./queryHistoryService";
@@ -29,7 +33,12 @@ import {
   type QueryLogPart,
 } from "./queryLogNav";
 import { buildExplainPlan } from "./sqlExplain";
-import { assertReadOnlyQueryAllowed, isDdlSql, isWriteSql } from "./sqlGuard";
+import {
+  assertReadOnlyQueryAllowed,
+  isDdlSql,
+  isPlsqlBlockSql,
+  isWriteSql,
+} from "./sqlGuard";
 import { isPlsqlBlockRequiringSemicolon, stripTrailingSemicolon } from "./sqlExecutable";
 import {
   buildQueryResultTabTitle,
@@ -1612,8 +1621,14 @@ class QueryExecutionServiceImpl {
       },
       connectionId,
     );
-    if (!autoCommit && isWriteSql(sql)) {
-      const driverId = ConnectionService.getProfile(connectionId)?.driverId;
+    if (autoCommit) return result;
+    const driverId = ConnectionService.getProfile(connectionId)?.driverId;
+    if (driverId === "oracle" && isPlsqlBlockSql(sql)) {
+      // The text alone cannot tell whether a called procedure wrote (or committed).
+      if (await hasOpenOracleTransaction(connectionId)) {
+        ConnectionTransactionService.markDirty(connectionId);
+      }
+    } else if (isWriteSql(sql)) {
       // Oracle/MySQL implicitly commit DDL as it runs — nothing is actually left pending,
       // so the status bar's commit/rollback indicator would be showing a no-op. Postgres/SQL
       // Server run DDL inside the normal transaction, where it's genuinely still pending.
