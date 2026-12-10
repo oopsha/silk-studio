@@ -17,7 +17,7 @@ import { ConnectionService } from "../connection/connectionService";
 import {
   ConnectionTransactionService,
   handleScriptCommit,
-  hasOpenOracleTransaction,
+  hasUncommittedChanges,
 } from "../connection/connectionTransactionService";
 import { EditorConnectionBindingService } from "../connection/editorConnectionBindingService";
 import { driverAutoCommitsDdl, resolveActiveDriverId } from "../sql/sqlDialect";
@@ -36,6 +36,7 @@ import { buildExplainPlan } from "./sqlExplain";
 import {
   assertReadOnlyQueryAllowed,
   isDdlSql,
+  isDoBlockSql,
   isPlsqlBlockSql,
   isWriteSql,
 } from "./sqlGuard";
@@ -141,6 +142,13 @@ function formatQueryElapsed(ms: number): string {
 
 const ORPHAN_OWNER_ID = "__orphan__";
 const OPEN_DATA_OWNER_PREFIX = "open-data:";
+
+/** What the SQL itself printed (DBMS_OUTPUT, PRINT, RAISE NOTICE), under a heading. */
+function formatServerOutput(payload: QueryResultPayload): string {
+  return payload.serverOutput
+    ? `[${tKey("app.query.serverOutput")}]\n${payload.serverOutput}`
+    : "";
+}
 
 function idleOutput(): string {
   return tKey("app.query.idleOutput");
@@ -614,7 +622,10 @@ class QueryExecutionServiceImpl {
             sql: item.sql,
             executedSql: item.bound.sql,
             binds: item.bound.binds,
-            output: `${payload.message} · ${formatQueryElapsed(performance.now() - startedAt)}`,
+            output: [
+              `${payload.message} · ${formatQueryElapsed(performance.now() - startedAt)}`,
+              formatServerOutput(payload),
+            ].filter(Boolean).join("\n\n"),
             result: payload,
             status: "success",
             relationKind: options?.relationKind,
@@ -950,6 +961,8 @@ class QueryExecutionServiceImpl {
             });
           }
           // Update-only successes are summarized at the end (no per-batch OK lines).
+          const printed = formatServerOutput(payload);
+          if (printed) appendLog(printed);
         } catch (error) {
           if (!this.isCurrentRun(ownerId, generation)) {
             return;
@@ -1621,22 +1634,27 @@ class QueryExecutionServiceImpl {
       },
       connectionId,
     );
+    // "-1 row(s) affected" means nothing for a block or a PRINT.
+    if (
+      isQueryResultPayload(result) &&
+      result.kind === "update" &&
+      (isPlsqlBlockSql(sql) || (result.updateCount ?? 0) < 0)
+    ) {
+      result.message = tKey("app.query.plsqlExecuted");
+    }
     if (autoCommit) return result;
     const driverId = ConnectionService.getProfile(connectionId)?.driverId;
-    if (driverId === "oracle" && isPlsqlBlockSql(sql)) {
-      // The text alone cannot tell whether a called procedure wrote (or committed).
-      if (await hasOpenOracleTransaction(connectionId)) {
-        ConnectionTransactionService.markDirty(connectionId);
-      }
-    } else if (isWriteSql(sql)) {
-      // Oracle/MySQL implicitly commit DDL as it runs — nothing is actually left pending,
-      // so the status bar's commit/rollback indicator would be showing a no-op. Postgres/SQL
-      // Server run DDL inside the normal transaction, where it's genuinely still pending.
-      const alreadyCommitted =
-        isDdlSql(sql) && !!driverId && driverAutoCommitsDdl(driverId);
-      if (!alreadyCommitted) {
-        ConnectionTransactionService.markDirty(connectionId);
-      }
+    const isBlock =
+      (driverId === "oracle" && isPlsqlBlockSql(sql)) ||
+      (driverId === "postgresql" && isDoBlockSql(sql));
+    if (!isBlock && !isWriteSql(sql)) return result;
+    // Oracle/MySQL implicitly commit DDL as it runs — nothing is actually left pending.
+    // Postgres/SQL Server run DDL inside the normal transaction.
+    if (!isBlock && isDdlSql(sql) && driverId && driverAutoCommitsDdl(driverId)) return result;
+    // Ask the database where it can tell: a block may write without any write keyword, and a
+    // statement such as `DROP TABLE IF EXISTS` may change nothing.
+    if (!driverId || (await hasUncommittedChanges(connectionId, driverId))) {
+      ConnectionTransactionService.markDirty(connectionId);
     }
     return result;
   }

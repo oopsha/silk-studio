@@ -497,6 +497,21 @@ export const koMessages = {
     be: { commands: { newFile: "새 파일" } },
   },
   app: {
+    editorMenu: {
+      run: "실행",
+      runScript: "스크립트 실행",
+      explain: "실행 계획",
+      compile: "PL/SQL 컴파일",
+      goToDefinition: "정의로 이동",
+      changeAll: "모든 항목 변경",
+      formatDocument: "SQL 포맷",
+      formatSelection: "선택 영역 포맷",
+      toggleComment: "주석 전환",
+      cut: "잘라내기",
+      copy: "복사",
+      paste: "붙여넣기",
+      commandPalette: "명령 팔레트...",
+    },
     dnd: {
       filesOpened: "파일 {n}개를 열었습니다.",
       filesSkipped: "지원하지 않는 파일 {n}개를 건너뛰었습니다.",
@@ -1244,6 +1259,8 @@ export const koMessages = {
         "스크립트 결과: 성공 {success}, 실패 {error} (실행 {executed}/{planned}).",
       scriptSuccessSummary: "성공: {count}개 배치 OK",
       scriptElapsed: "경과 시간: {elapsed}",
+      plsqlExecuted: "실행 완료.",
+      serverOutput: "출력",
       scriptResultSetSummary: "결과 집합: {count}개 탭",
       scriptStoppedOnError:
         "중단: 첫 오류에서 스크립트를 중단했습니다. 남은 배치 {count}개를 건너뛰었습니다.",

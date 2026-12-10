@@ -152,6 +152,11 @@ export function isPlsqlBlockSql(sql: string): boolean {
   return /^(declare|begin)\b/i.test(stripLeadingComments(sql).trimStart());
 }
 
+/** True for a PostgreSQL anonymous block (`DO $$ ... $$`). */
+export function isDoBlockSql(sql: string): boolean {
+  return /^do\b/i.test(stripLeadingComments(sql).trimStart());
+}
+
 export function isDdlSql(sql: string): boolean {
   return DDL_SQL_PATTERN.test(stripLeadingComments(sql));
 }

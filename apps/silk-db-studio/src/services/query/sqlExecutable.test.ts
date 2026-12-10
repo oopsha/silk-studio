@@ -301,3 +301,16 @@ describe("extractExecutableSql", () => {
     expect(result.sql).toBe("SELECT 1;\nSELECT 2");
   });
 });
+
+describe("splitSqlStatements with dollar quotes", () => {
+  it("keeps a PostgreSQL DO block as one statement", () => {
+    const sql = "DO $$\nBEGIN\n  RAISE NOTICE 'a';\nEND $$;";
+    expect(splitSqlStatements(sql)).toHaveLength(1);
+    expect(splitSqlStatements("DO $body$ BEGIN NULL; END $body$; SELECT 1;")).toHaveLength(2);
+  });
+
+  it("does not treat Oracle's $$ directives or V$ views as quotes", () => {
+    expect(splitSqlStatements("SELECT * FROM V$SESSION; SELECT * FROM V$SQL;")).toHaveLength(2);
+    expect(splitSqlStatements("SELECT $$PLSQL_UNIT FROM DUAL; SELECT $$PLSQL_LINE FROM DUAL;")).toHaveLength(2);
+  });
+});

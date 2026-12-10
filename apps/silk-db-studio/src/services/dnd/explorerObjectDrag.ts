@@ -82,6 +82,7 @@ function removeGhost(ghost: HTMLDivElement | null): void {
 function clearDrag(): void {
   if (!activeDrag) return;
   removeGhost(activeDrag.ghost);
+  dragCallbacks.onDragMove?.(null);
   document.documentElement.classList.remove("silk-explorer-dragging");
   activeDrag = null;
 }
@@ -113,6 +114,7 @@ function onPointerMove(event: PointerEvent): void {
   if (!activeDrag.active || !activeDrag.ghost) return;
   event.preventDefault();
   positionGhost(activeDrag.ghost, event.clientX, event.clientY);
+  dragCallbacks.onDragMove?.({ clientX: event.clientX, clientY: event.clientY });
 }
 
 function onPointerUp(event: PointerEvent): void {
@@ -129,7 +131,10 @@ function onPointerUp(event: PointerEvent): void {
 
   if (dropped) {
     const { onExplorerObjectDrop } = dragCallbacks;
-    onExplorerObjectDrop?.(dropped, groupId);
+    onExplorerObjectDrop?.(dropped, groupId, {
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
   }
 }
 
@@ -155,22 +160,29 @@ function detachListeners(): void {
   window.removeEventListener("pointercancel", onPointerCancel);
 }
 
+export type ExplorerDragPoint = { clientX: number; clientY: number };
+
+type DropHandler = (
+  payload: SilkExplorerObjectDragPayload,
+  groupId: string | null,
+  point: ExplorerDragPoint,
+) => void;
+
 type DragCallbacks = {
-  onExplorerObjectDrop?: (
-    payload: SilkExplorerObjectDragPayload,
-    groupId: string | null,
-  ) => void;
+  onExplorerObjectDrop?: DropHandler;
+  /** Pointer position while dragging; null once the drag ends. */
+  onDragMove?: (point: ExplorerDragPoint | null) => void;
 };
 
 const dragCallbacks: DragCallbacks = {};
 
 /** Register how a completed explorer→editor drop should insert SQL. */
 export function setExplorerObjectDropHandler(
-  handler:
-    | ((payload: SilkExplorerObjectDragPayload, groupId: string | null) => void)
-    | null,
+  handler: DropHandler | null,
+  onDragMove?: DragCallbacks["onDragMove"],
 ): void {
   dragCallbacks.onExplorerObjectDrop = handler ?? undefined;
+  dragCallbacks.onDragMove = onDragMove;
 }
 
 /**
