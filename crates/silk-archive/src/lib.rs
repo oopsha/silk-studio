@@ -98,7 +98,7 @@ pub struct ArchiveListing {
 pub use extract::{extract_archive, extract_entries, extract_entries_ask, ConflictAnswer, ConflictHandler, ConflictQuery, repair_archive, test_archive, update_archive, EntryChange, ExtractResult, RepairResult, TestResult, UpdateResult};
 pub use create::{
     create_archive_entries, create_zip, create_zip_entries, create_zip_entries_with_diagnostics,
-    create_zip_entries_with_split, follow_link, create_archive_entries_known, KnownStat, ArchiveFormat, LinkTarget, MAX_ENTRIES, CreateInput, CreateProgress, CreateResult, ZipDiagnostics,
+    create_zip_entries_with_split, follow_link, create_archive_entries_known, KnownStat, CreateIssue, CreateIssueKind, ArchiveFormat, LinkTarget, MAX_ENTRIES, CreateInput, CreateProgress, CreateResult, ZipDiagnostics,
     ZipFileTiming,
 };
 

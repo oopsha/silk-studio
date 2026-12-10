@@ -361,3 +361,70 @@ fn seven_zip_splits_into_numbered_volumes_that_join_into_one_archive() {
     let names: Vec<_> = list_archive(&whole).unwrap().entries.iter().map(|e| e.path.clone()).collect();
     assert_eq!(names, ["blob.bin"]);
 }
+
+#[cfg(windows)]
+#[test]
+fn leaves_out_missing_and_busy_files_and_reports_changed_ones() {
+    use silk_archive::{create_archive_entries_known, CreateIssueKind, KnownStat};
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let workspace = Workspace::new();
+    let path = |name: &str| workspace.0.join(name);
+    for name in ["kept.txt", "changed.txt", "busy.txt", "last.txt"] {
+        fs::write(path(name), "new content").unwrap();
+    }
+    // Held open for writing by "another program" (read and write sharing allowed).
+    let _writer = fs::OpenOptions::new()
+        .write(true)
+        .share_mode(0x1 | 0x2)
+        .open(path("busy.txt"))
+        .unwrap();
+    // `deleted.txt` was listed but is gone when its turn comes; `vanished.txt` is gone
+    // before the sizes are even read.
+    let names = ["kept.txt", "deleted.txt", "changed.txt", "busy.txt", "vanished.txt", "last.txt"];
+    let inputs: Vec<_> = names
+        .iter()
+        .map(|name| CreateInput {
+            source_path: Some(path(name)),
+            archive_path: (*name).into(),
+        })
+        .collect();
+    let listed = |size| Some(KnownStat { size, modified: 0, directory: false });
+    let known = [listed(11), listed(11), listed(3), listed(11), None, listed(11)];
+
+    for (format, file) in [
+        (ArchiveFormat::Zip, "a.zip"),
+        (ArchiveFormat::SevenZip, "a.7z"),
+        (ArchiveFormat::Tar, "a.tar"),
+        (ArchiveFormat::Tgz, "a.tgz"),
+    ] {
+        let output = path(file);
+        let result = create_archive_entries_known(
+            format, &inputs, Some(&known), &output, 6, None, None,
+            &Arc::new(AtomicBool::new(false)), |_| {}, None,
+        )
+        .unwrap_or_else(|error| panic!("{file}: {error}"));
+        let issues: Vec<_> = result
+            .issues
+            .iter()
+            .map(|issue| (issue.path.rsplit('\\').next().unwrap().to_string(), issue.kind))
+            .collect();
+        assert_eq!(
+            issues,
+            [
+                ("vanished.txt".to_string(), CreateIssueKind::Deleted),
+                ("deleted.txt".to_string(), CreateIssueKind::Deleted),
+                ("changed.txt".to_string(), CreateIssueKind::Changed),
+                ("busy.txt".to_string(), CreateIssueKind::InUse),
+            ],
+            "{file}"
+        );
+        assert_eq!(result.entries, 3, "{file}");
+        if format != ArchiveFormat::Tgz {
+            let listing = list_archive(&output).unwrap();
+            let mut found: Vec<_> = listing.entries.iter().map(|entry| entry.path.clone()).collect();
+            found.sort();
+            assert_eq!(found, ["changed.txt", "kept.txt", "last.txt"], "{file}");
+        }
+    }
+}
