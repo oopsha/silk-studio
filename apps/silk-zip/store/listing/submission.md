@@ -11,7 +11,7 @@
 - 지원 연락처: https://silkstudio.co.kr/silk-zip/support/ (영어: https://silkstudio.co.kr/en/silk-zip/support/)
 
 ## 패키지
-- `target\store\SilkZip_1.1.0.0_x64.msix` (서명하지 않고 업로드)
+- `target\store\SilkZip_1.1.3.0_x64.msix` (서명하지 않고 업로드)
 
 ## 제출 옵션
 - 게시: 인증 통과 즉시 게시 (공개 시점을 맞춰야 하면 보류)
