@@ -18,6 +18,8 @@ export type CreateProgress = {
   totalBytes: number;
   completedEntries: number;
   totalEntries: number;
+  /** Path inside the archive of the file being compressed. */
+  currentFile?: string | null;
 };
 
 /** A file that changed while compressing (included), or was left out. */
@@ -57,7 +59,7 @@ export function createArchive(
   });
 }
 
-export type ExtractResult = { outputDir: string; format: string; extracted: number; skipped: number };
+export type ExtractResult = { outputDir: string; format: string; extracted: number; skipped: number; archiveSize: number };
 
 /** A file that already exists where an entry is about to be written (times are Unix seconds, 0 = unknown). */
 export type ExtractConflict = { path: string; existingSize: number; existingModified: number; newSize: number; newModified: number };
@@ -188,8 +190,8 @@ export function exitApp(): Promise<void> {
   return invoke("exit_app");
 }
 
-export function openNewWindow(admin: boolean): Promise<void> {
-  return invoke("new_window", { admin });
+export function openNewWindow(admin: boolean, archive?: string): Promise<void> {
+  return invoke("new_window", { admin, archive });
 }
 
 export function revealInFolder(path: string): Promise<void> {

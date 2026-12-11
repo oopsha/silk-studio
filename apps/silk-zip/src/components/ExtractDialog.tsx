@@ -6,6 +6,9 @@ import { pickExtractFolder } from "../pickExtractFolder.ts";
 import { isNamedTarget, parentFolder, rememberFolder, resolveTargetFolder, type ExtractTarget } from "../extractTargets.ts";
 import { displayLocale, tr } from "../i18n";
 import { trError } from "../errorMessages";
+import { formatDuration } from "../formatDuration";
+import { formatFileSize } from "../formatFileSize";
+import { averageSpeed, JobProgress, JobTarget } from "./JobProgress";
 
 /** One archive of a multi-archive extraction, for the summary. */
 type BatchItem = { archivePath: string; outputDir: string; extracted: number; skipped: number; error?: string };
@@ -17,19 +20,10 @@ type ExtractState =
   | { phase: "running"; progress: CreateProgress | null }
   | { phase: "password"; message: string }
   | { phase: "conflict"; conflict: ExtractConflict }
-  | { phase: "done"; kind: "extract"; result: ExtractResult; elapsedMs: number }
+  | { phase: "done"; kind: "extract"; result: ExtractResult; elapsedMs: number; bytes: number }
   | { phase: "done"; kind: "test"; tested: number; elapsedMs: number }
   | { phase: "done"; kind: "repair"; result: RepairResult; elapsedMs: number }
   | { phase: "error"; message: string };
-
-function formatDuration(ms: number): string {
-  const seconds = ms / 1000;
-  if (seconds < 60) return tr("{0}초", seconds.toFixed(1));
-  const whole = Math.round(seconds);
-  const hours = Math.floor(whole / 3600);
-  const minutes = Math.floor((whole % 3600) / 60);
-  return tr("{0}{1}분 {2}초", hours ? tr("{0}시간 ", hours) : "", minutes, whole % 60);
-}
 
 /** Drops the `\?\` prefix Windows adds to long paths. */
 function plainPath(path: string): string {
@@ -46,13 +40,9 @@ function fileName(path: string): string {
   return path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1);
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
-  return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`;
+/** The line under the item count: how large the archive is and what came out of it. */
+function sizeLine(archiveSize: number, bytes: number): string {
+  return archiveSize > 0 && bytes > 0 ? `\n${tr("압축 파일 {0} → 푼 크기 {1}", formatFileSize(archiveSize), formatFileSize(bytes))}` : "";
 }
 
 /** The folder to write to; a taken archive-named folder becomes "name (2)" instead of being merged into. */
@@ -114,7 +104,9 @@ export function useExtraction() {
     setState({ phase: "running", progress: null });
     const startedAt = performance.now();
     try {
+      let bytes = 0;
       const onProgress = (progress: CreateProgress) => {
+        if (progress.phase === "writing") bytes = progress.totalBytes;
         setState((previous) => (previous?.phase === "running" ? { phase: "running", progress } : previous));
       };
       if (current.repair) {
@@ -135,7 +127,7 @@ export function useExtraction() {
         const result = await extractArchive(current.operationId, current.archivePath, current.outputDir, password, getZipSettings().existing, onProgress, current.entries, (conflict) => setState({ phase: "conflict", conflict }));
         rememberFolder(current.remember ?? result.outputDir);
         if (getZipSettings().openFolderAfter) void openOutputFolder(`${result.outputDir.replace(/[\\/]+$/, "")}/_`);
-        setState({ phase: "done", kind: "extract", result, elapsedMs: performance.now() - startedAt });
+        setState({ phase: "done", kind: "extract", result, elapsedMs: performance.now() - startedAt, bytes });
       }
     } catch (reason) {
       const message = String(reason);
@@ -226,7 +218,7 @@ export function useExtraction() {
     return current?.batch ? `${current.batch.items.length + 1}/${current.batch.total} · ${fileName(current.archivePath)}` : "";
   };
 
-  return { state, start, startMany, batchLabel, startTest, startUpdate, startCopy, startRepair, submitPassword: run, cancel, close, resolveConflict, isTest: () => job.current?.test === true, isUpdate: () => job.current?.update !== undefined, isCopy: () => job.current?.copy !== undefined, isRepair: () => job.current?.repair !== undefined, repairOpen: () => job.current?.repair?.onOpen, outputDir: () => job.current?.outputDir ?? "" };
+  return { state, start, startMany, batchLabel, startTest, startUpdate, startCopy, startRepair, submitPassword: run, cancel, close, resolveConflict, isTest: () => job.current?.test === true, isUpdate: () => job.current?.update !== undefined, isCopy: () => job.current?.copy !== undefined, isRepair: () => job.current?.repair !== undefined, repairOpen: () => job.current?.repair?.onOpen, archivePath: () => job.current?.archivePath ?? "", outputDir: () => job.current?.outputDir ?? "" };
 }
 
 type ExtractionController = ReturnType<typeof useExtraction>;
@@ -255,8 +247,8 @@ export function ExtractDialog({ controller }: { controller: ExtractionController
             <p>{tr("이미 같은 이름의 파일이 존재합니다.")}</p>
             <p className="zip-conflict__path" title={plainPath(conflict.path)}>{plainPath(conflict.path)}</p>
             <div className="zip-conflict__compare">
-              <section><h3>{tr("기존 파일")}</h3><p>{formatBytes(conflict.existingSize)}</p><p>{formatStamp(conflict.existingModified)}</p></section>
-              <section><h3>{tr("압축 풀 파일")}</h3><p>{formatBytes(conflict.newSize)}</p><p>{formatStamp(conflict.newModified)}</p></section>
+              <section><h3>{tr("기존 파일")}</h3><p>{formatFileSize(conflict.existingSize)}</p><p>{formatStamp(conflict.existingModified)}</p></section>
+              <section><h3>{tr("압축 풀 파일")}</h3><p>{formatFileSize(conflict.newSize)}</p><p>{formatStamp(conflict.newModified)}</p></section>
             </div>
             <p>{tr("어떤 작업을 하시겠습니까?")}</p>
             <label className="zip-conflict__option"><input type="radio" name="zip-conflict" checked={conflictAction === "skip"} onChange={() => setConflictAction("skip")} />{" "}{tr("건너뛰기")}</label>
@@ -299,13 +291,12 @@ export function ExtractDialog({ controller }: { controller: ExtractionController
         <div className="workbench-confirm-dialog__body zip-extract-body">
           {state.phase === "running" ? (
             <>
-              {controller.batchLabel() ? <p>{controller.batchLabel()}</p> : null}
+              {controller.batchLabel() ? <p>{controller.batchLabel()}</p>
+                : !testing && !updating && !copying && !repairing ? <JobTarget message="{0} 파일을 풀고 있습니다." path={plainPath(controller.archivePath())} /> : null}
               <div className="zip-progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><div style={{ width: `${percent}%` }} /></div>
-              <p className="zip-progress-detail">
-                {progress && progress.phase !== "preparing"
-                  ? tr("{0}% · {1}개 중 {2}개{3}", percent, progress.totalEntries.toLocaleString(), progress.completedEntries.toLocaleString(), progress.totalBytes > 0 ? ` · ${formatBytes(progress.completedBytes)} / ${formatBytes(progress.totalBytes)}` : "")
-                  : tr("압축 파일을 여는 중...")}
-              </p>
+              {progress && progress.phase !== "preparing"
+                ? <JobProgress progress={progress} percent={percent} formatSize={formatFileSize} />
+                : <p className="zip-progress-detail">{tr("압축 파일을 여는 중...")}</p>}
             </>
           ) : null}
           {state.phase === "password" ? (
@@ -319,7 +310,7 @@ export function ExtractDialog({ controller }: { controller: ExtractionController
             <p>{tr("{0}개 항목이 모두 정상입니다.\n소요 시간: {1}", state.tested.toLocaleString(), formatDuration(state.elapsedMs))}</p>
           ) : null}
           {state.phase === "done" && state.kind === "extract" ? (
-            <p>{tr("{0}개 항목을 풀었습니다.{1}\n소요 시간: {2}\n{3}", state.result.extracted.toLocaleString(), state.result.skipped ? tr("\n이미 있는 {0}개 항목은 건너뛰었습니다.", state.result.skipped.toLocaleString()) : "", formatDuration(state.elapsedMs), state.result.outputDir)}</p>
+            <p>{tr("{0}개 항목을 풀었습니다.{1}\n소요 시간: {2}\n{3}", state.result.extracted.toLocaleString(), state.result.skipped ? tr("\n이미 있는 {0}개 항목은 건너뛰었습니다.", state.result.skipped.toLocaleString()) : sizeLine(state.result.archiveSize, state.bytes), formatDuration(state.elapsedMs) + (state.result.skipped ? "" : averageSpeed(state.bytes, state.elapsedMs, formatFileSize)), state.result.outputDir)}</p>
           ) : null}
           {state.phase === "done" && state.kind === "batch" ? (
             <>

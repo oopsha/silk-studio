@@ -165,10 +165,11 @@ class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
   SilkZipUpdateCallback(const std::vector<ZipItem> *items, UString password,
                         std::uint64_t total_bytes, SilkZipProgress progress,
                         void *progress_context, SilkZipFileTiming *timings,
-                        std::uint8_t *states = nullptr)
+                        std::uint8_t *states = nullptr,
+                        std::atomic<std::uint32_t> *current = nullptr)
       : items_(items), password_(std::move(password)), total_bytes_(total_bytes),
         progress_(progress), progress_context_(progress_context), timings_(timings),
-        states_(states) {
+        states_(states), current_(current) {
     // Folders need no reading; they count as done from the start.
     for (const ZipItem &item : *items_)
       if (item.is_directory) ++directories_;
@@ -281,6 +282,7 @@ class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
       ++read_entries_;
       return S_FALSE;
     }
+    if (current_) current_->store(index);
     if (states_ && differs_from_listing(stream_spec, item)) states_[index] = kSilkFileChanged;
     if (timings_) timings_[index].opened_us = elapsed_us();
     stream_spec->CallbackRef = index;
@@ -348,6 +350,7 @@ class SilkZipUpdateCallback final : public IArchiveUpdateCallback2,
   SilkZipFileTiming *timings_;
   // One `kSilkFile...` per item; null when a file that cannot be opened must stop the job.
   std::uint8_t *states_;
+  std::atomic<std::uint32_t> *current_;
   const std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
   std::uint32_t directories_ = 0;
   std::atomic<std::uint32_t> read_entries_{0};
@@ -452,7 +455,8 @@ extern "C" int silk_7zip_create_archive(std::uint32_t format,
                                      SilkZipProgress progress,
                                      void *progress_context,
                                      SilkZipFileTiming *timings,
-                                     std::uint8_t *states) {
+                                     std::uint8_t *states,
+                                     std::uint32_t *current) {
   if (!output_path || (!inputs && input_count != 0)) return static_cast<int>(E_INVALIDARG);
 
   std::vector<ZipItem> items;
@@ -539,7 +543,9 @@ extern "C" int silk_7zip_create_archive(std::uint32_t format,
   SilkZipUpdateCallback *callback_spec = new SilkZipUpdateCallback(
       &items, password_string, total_bytes, progress, progress_context, timings,
       // XZ holds exactly one file: without it there is nothing to write.
-      format == 2 ? nullptr : states);
+      format == 2 ? nullptr : states,
+      // Rust passes an AtomicU32, which has the layout of the integer.
+      reinterpret_cast<std::atomic<std::uint32_t> *>(current));
   CMyComPtr<IArchiveUpdateCallback> callback = callback_spec;
   // The SDK calls back only when it writes an entry, which can pause for a long time (see
   // `report`); a ticker keeps the progress (and a cancel request) moving in between.
@@ -935,6 +941,9 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
   std::vector<UString> selections;
   bool test_only = false;
   SharedExtract *shared = nullptr;
+  // Receives the archive path of the entry being written, before each progress report.
+  char *current_name = nullptr;
+  std::uint32_t current_name_size = 0;
 
   // A worker extracts one batch after another; `completed` starts at zero in each.
   void begin_batch() {
@@ -990,6 +999,7 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
       ++result_->failed;
       return S_OK;
     }
+    if (current_name) name_ = UnicodeStringToMultiByte(normalize_archive_path(path), CP_UTF8);
     const UInt32 posix = posix_value.vt == VT_UI4 ? posix_value.ulVal : 0;
     const UInt32 attrib = attrib_value.vt == VT_UI4 ? attrib_value.ulVal : 0;
     if (((posix >> 16) & 0170000) == 0120000 || (posix & 0170000) == 0120000 ||
@@ -1135,6 +1145,7 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
   HRESULT report(bool item_done) {
     if (!shared) {
       if (item_done) ++done_;
+      publish_name();
       if (progress_ && progress_(completed_, total_, done_, total_items_, progress_context_)) return E_ABORT;
       return S_OK;
     }
@@ -1146,11 +1157,19 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
       reported_ = completed_;
     }
     if (shared->abort) return E_ABORT;
+    publish_name();
     if (progress_ && progress_(shared->completed, shared->total, shared->done, total_items_, progress_context_)) {
       shared->abort = true;
       return E_ABORT;
     }
     return S_OK;
+  }
+
+  // Parallel workers call this while holding the lock that also covers the progress callback.
+  void publish_name() {
+    if (!current_name || current_name_size == 0 || name_.IsEmpty()) return;
+    strncpy(current_name, name_.Ptr(), current_name_size - 1);
+    current_name[current_name_size - 1] = 0;
   }
 
   // Drops the parent folders of the matching selection so "a/b/c/x" selected via "a/b/c"
@@ -1208,6 +1227,7 @@ class SilkExtractCallback final : public IArchiveExtractCallback,
   void *progress_context_;
   SilkExtractResult *result_;
   FString current_;
+  AString name_;
   COutFileStream *out_spec_ = nullptr;
   CMyComPtr<ISequentialOutStream> out_stream_;
   FILETIME modified_{};
@@ -1302,7 +1322,8 @@ extern "C" int silk_7zip_extract(const char *archive_path, const char *output_di
                                   const char *const *only, std::uint32_t only_count,
                                   SilkZipProgress progress, void *progress_context,
                                   int salvage, SilkConflictCallback conflict, void *conflict_context,
-                                  SilkExtractResult *out) {
+                                  SilkExtractResult *out, char *current_name,
+                                  std::uint32_t current_name_size) {
   if (!archive_path || !output_dir || !out) return static_cast<int>(E_INVALIDARG);
   memset(out, 0, sizeof(*out));
   static std::once_flag crc_initialized;
@@ -1367,6 +1388,8 @@ extern "C" int silk_7zip_extract(const char *archive_path, const char *output_di
       progress_context, out, conflict, conflict_context);
   callback_spec->selections = selections;
   callback_spec->test_only = test_only != 0;
+  callback_spec->current_name = current_name;
+  callback_spec->current_name_size = current_name_size;
   CMyComPtr<IArchiveExtractCallback> callback = callback_spec;
 
   // ZIP entries are compressed independently, so several threads, each with its own reader,
@@ -1411,6 +1434,8 @@ extern "C" int silk_7zip_extract(const char *archive_path, const char *output_di
           extract_spec->selections = selections;
           extract_spec->test_only = test_only != 0;
           extract_spec->shared = &shared;
+          extract_spec->current_name = current_name;
+          extract_spec->current_name_size = current_name_size;
           while (!shared.abort) {
             const size_t at = next.fetch_add(1);
             if (at >= batches.size()) break;

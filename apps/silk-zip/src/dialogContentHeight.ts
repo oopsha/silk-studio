@@ -3,7 +3,7 @@
  * its own height says nothing; the header, the body's content and the footer are added up instead.
  */
 export function dialogContentHeight(): number | null {
-  // The compression result/error dialog is one padded column: up to its footer plus the padding.
+  // The compression error dialog is one padded column: up to its footer plus the padding.
   const operation = document.querySelector<HTMLElement>(".zip-operation-dialog");
   const operationFooter = operation?.querySelector<HTMLElement>("footer");
   if (operation && operationFooter) {
