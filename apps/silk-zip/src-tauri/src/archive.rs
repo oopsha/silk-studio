@@ -46,6 +46,33 @@ struct ProgressSnapshot {
     last_callback_elapsed_ms: Option<u128>,
 }
 
+/// A release only records the start and end of each compression. Development builds, or a start
+/// with `SILK_ZIP_DETAILED_LOG=1`, also record every file and a sample each second.
+fn detailed_log() -> bool {
+    static DETAILED: OnceLock<bool> = OnceLock::new();
+    *DETAILED.get_or_init(|| {
+        cfg!(debug_assertions) || std::env::var_os("SILK_ZIP_DETAILED_LOG").is_some_and(|value| value == "1")
+    })
+}
+
+/// Keeps the log, with the one before it, from growing without end. A log far over the limit
+/// (written by an earlier version, which had none) is dropped instead of kept as the old one.
+fn rotate_log(log_path: &std::path::Path) {
+    let limit: u64 = if detailed_log() { 200 * 1024 * 1024 } else { 1024 * 1024 };
+    let Ok(size) = fs::metadata(log_path).map(|metadata| metadata.len()) else {
+        return;
+    };
+    if size <= limit {
+        return;
+    }
+    // Fails when another window is writing at this moment; the next write tries again.
+    let _ = if size <= limit * 2 {
+        fs::rename(log_path, log_path.with_extension("old.log"))
+    } else {
+        fs::remove_file(log_path)
+    };
+}
+
 fn write_progress_log(app: &AppHandle, operation_id: &str, detail: &str) {
     write_progress_log_batch(app, operation_id, &[detail.to_string()]);
 }
@@ -64,6 +91,7 @@ fn write_progress_log_batch(app: &AppHandle, operation_id: &str, details: &[Stri
         return;
     }
     let log_path = log_dir.join("archive-progress.log");
+    rotate_log(&log_path);
     let timestamp_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_millis());
@@ -390,7 +418,7 @@ pub async fn archive_create(
     let sampler = thread::spawn(move || {
         let mut previous_callbacks = 0;
         let mut previous_sample_elapsed_ms = 0;
-        while sampler_running.load(Ordering::Relaxed) {
+        while detailed_log() && sampler_running.load(Ordering::Relaxed) {
             thread::sleep(Duration::from_secs(1));
             if !sampler_running.load(Ordering::Relaxed) {
                 break;
@@ -509,7 +537,7 @@ pub async fn archive_create(
                     snapshot.last_callback_elapsed_ms =
                         Some(operation_started.elapsed().as_millis());
                 }
-                if progress.completed_entries != last_logged_completed_entries {
+                if detailed_log() && progress.completed_entries != last_logged_completed_entries {
                     entry_progress_events.push(EntryProgressEvent {
                         elapsed_ms: operation_started.elapsed().as_millis(),
                         completed_entries: progress.completed_entries,
@@ -542,7 +570,7 @@ pub async fn archive_create(
                     *pending = Some(progress);
                 }
             },
-            Some(&mut diagnostics),
+            detailed_log().then_some(&mut diagnostics),
         );
         (result, entry_progress_events, diagnostics)
     })
@@ -628,6 +656,9 @@ pub fn archive_progress_diagnostic(
     total_entries: u32,
     last_message_age_ms: u64,
 ) {
+    if !detailed_log() {
+        return;
+    }
     write_progress_log(
         &app,
         &operation_id,
@@ -739,9 +770,9 @@ pub fn exit_app(app: AppHandle) {
 pub const NEW_WINDOW_ARG: &str = "--new-window";
 
 /// Starts another instance of the app. With `admin` (Windows only) it is started elevated,
-/// which shows the system permission prompt.
+/// which shows the system permission prompt. `archive` is opened in the new window.
 #[tauri::command]
-pub fn new_window(admin: bool) -> Result<(), String> {
+pub fn new_window(admin: bool, archive: Option<String>) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|error| format!("실행 파일 경로를 찾지 못했습니다: {error}"))?;
     if admin {
         #[cfg(target_os = "windows")]
@@ -763,8 +794,12 @@ pub fn new_window(admin: bool) -> Result<(), String> {
         #[cfg(not(target_os = "windows"))]
         return Err("관리자 권한 새 창은 Windows에서만 지원합니다.".into());
     }
-    Command::new(exe)
-        .arg(NEW_WINDOW_ARG)
+    let mut command = Command::new(exe);
+    command.arg(NEW_WINDOW_ARG);
+    if let Some(archive) = archive {
+        command.arg("--action=open").arg(archive);
+    }
+    command
         .spawn()
         .map(|_| ())
         .map_err(|error| format!("새 창을 열지 못했습니다: {error}"))

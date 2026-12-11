@@ -5,6 +5,8 @@ import { isTauri } from "@tauri-apps/api/core";
 // The version shown in the About dialog comes from package.json, which is bumped with each release.
 import packageInfo from "../package.json";
 import { CompressionIssues } from "./components/CompressionIssues";
+import { CompressEachSummary, type CompletedArchive } from "./components/CompressEachSummary";
+import { averageSpeed, JobProgress, JobTarget, useProgressDetailed } from "./components/JobProgress";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import ActivityBar from "@silk-studio/workbench/components/layout/ActivityBar/index.ts";
 import type { ActivityViewContribution } from "@silk-studio/workbench/services/view/viewService.ts";
@@ -24,8 +26,8 @@ import AboutDialog from "@silk-studio/workbench/components/diagnostics/AboutDial
 import { AboutDialogService } from "@silk-studio/workbench/services/diagnostics/aboutDialogService.ts";
 import ConfirmDialog from "@silk-studio/workbench/components/dialogs/ConfirmDialog.tsx";
 import { ConfirmDialogService } from "@silk-studio/workbench/services/dialog/confirmDialogService.ts";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { cancelArchive, createArchive, openInstallFolder, openWebsite, listArchive, openOutputFolder, revealInFolder, openNewWindow, exitApp, saveArchiveAs, clipboardPrepareDir, clipboardCopyDir, clipboardReadFiles, isElevated, reportArchiveProgressDiagnostic, takeLaunchRequest, showJobWindow, uniquePath, waitExtractFolder, type ArchiveListing, type CreateProgress, type CreateResult } from "./archive";
+import { getCurrentWindow, ProgressBarStatus, LogicalSize } from "@tauri-apps/api/window";
+import { cancelArchive, createArchive, openInstallFolder, openWebsite, listArchive, openOutputFolder, revealInFolder, openNewWindow, exitApp, saveArchiveAs, clipboardPrepareDir, clipboardCopyDir, clipboardReadFiles, isElevated, reportArchiveProgressDiagnostic, takeLaunchRequest, showJobWindow, uniquePath, waitExtractFolder, type ArchiveListing, type CreateProgress } from "./archive";
 import { startNativeMenubar } from "@silk-studio/workbench/services/nativeMenubar/nativeMenubarService.ts";
 import CommandPalette from "@silk-studio/workbench/components/commands/index.ts";
 import ZipSettingsPage from "./components/ZipSettingsPage";
@@ -42,6 +44,7 @@ import RenameDialog from "./components/RenameDialog";
 import { siblingNames } from "./archiveSource";
 import { usePendingChanges, type PendingState } from "./pendingChanges";
 import CommandBar from "./components/CommandBar";
+import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
 import { ExtractDialog, useExtraction } from "./components/ExtractDialog";
 import { useCompressionDraft } from "./components/useCompressionDraft";
 import { startRecentArchives } from "./recentArchives";
@@ -49,7 +52,9 @@ import { archiveStem, joinPath, parentFolder, type ExtractTarget } from "./extra
 import { quickArchivePath } from "./launchRequest";
 import { pickExtractFolder } from "./pickExtractFolder";
 import { dialogContentHeight } from "./dialogContentHeight";
-import { displayLocale, tr } from "./i18n";
+import { formatDuration } from "./formatDuration";
+import { formatFileSize } from "./formatFileSize";
+import { tr } from "./i18n";
 import { useI18n } from "@silk-studio/workbench/platform/i18n/useI18n.ts";
 import { trError } from "./errorMessages";
 
@@ -65,25 +70,6 @@ const activityViews: readonly ActivityViewContribution[] = [
   { id: "explorer", icon: "files", get label() { return tr("탐색기"); }, render: () => null },
   { id: "search", icon: "search", get label() { return tr("검색"); }, render: () => null },
 ];
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toLocaleString(displayLocale(), { maximumFractionDigits: 1 })} ${units[unit]}`;
-}
-
-function formatElapsedTime(elapsedMs: number): string {
-  const totalTenths = Math.round(elapsedMs / 100);
-  const minutes = Math.floor(totalTenths / 600);
-  const seconds = ((totalTenths % 600) / 10).toFixed(1);
-  return minutes > 0 ? tr("{0}분 {1}초", minutes, seconds) : tr("{0}초", seconds);
-}
 
 /**
  * How far a compression is, from 0 to 1. The time goes partly into the bytes and partly into each
@@ -133,7 +119,9 @@ function App() {
   const [compressionProgress, setCompressionProgress] = useState<CreateProgress | null>(null);
   const [compressionError, setCompressionError] = useState<string | null>(null);
   const [cancelRequested, setCancelRequested] = useState(false);
-  const [completedArchive, setCompletedArchive] = useState<(CreateResult & { elapsedMs: number }) | null>(null);
+  const [completedArchive, setCompletedArchive] = useState<CompletedArchive | null>(null);
+  // "Compress each" stops at a cancel; the archives made until then are still reported.
+  const [eachCancelled, setEachCancelled] = useState(false);
   const [archive, setArchive] = useState<ArchiveListing | null>(null);
   const [loading, setLoading] = useState(false);
   // True until the launch request is read, and while a file given on the command line is being opened:
@@ -714,12 +702,14 @@ function App() {
         };
         setCompressionProgress(progress);
       });
-      setCompletedArchive({ ...result, elapsedMs: performance.now() - compressionStartedAt });
+      setCompletedArchive({ ...result, elapsedMs: performance.now() - compressionStartedAt, inputBytes: progressDiagnostics.latest.totalBytes });
       setOutputConfirmed(false);
     } catch (reason) {
       const message = String(reason);
-      if (message.includes("취소")) setPreparationMessage(tr("압축 작업을 취소했습니다."));
-      else setCompressionError(message);
+      if (message.includes("취소")) {
+        setPreparationMessage(tr("압축 작업을 취소했습니다."));
+        setEachCancelled(true);
+      } else setCompressionError(message);
     } finally {
       window.clearInterval(diagnosticTimer);
       void reportProgressDiagnostic();
@@ -793,29 +783,34 @@ function App() {
   // "Compress each": the items still waiting after the one being compressed.
   const [eachQueue, setEachQueue] = useState<string[]>([]);
   const [eachRunning, setEachRunning] = useState(false);
-  // Left-out and changed files of the archives already done, listed with the last result.
-  const eachIssues = useRef<CreateResult["issues"]>([]);
+  // The archives already made, reported together at the end.
+  const eachDone = useRef<CompletedArchive[]>([]);
+  const [eachSummary, setEachSummary] = useState<{ items: CompletedArchive[]; notRun: number } | null>(null);
+  const finishEach = (notRun: number) => {
+    const items = eachDone.current;
+    eachDone.current = [];
+    setEachRunning(false);
+    setEachQueue([]);
+    // A single archive keeps the ordinary result dialog.
+    if (items.length === 0 || (items.length === 1 && notRun === 0)) return;
+    setCompletedArchive(null);
+    setEachSummary({ items, notRun });
+  };
   useEffect(() => {
     if (!eachRunning) return;
-    if (compressionError) { setEachRunning(false); eachIssues.current = []; return; }
+    if (compressionError) { setEachRunning(false); eachDone.current = []; return; }
+    if (eachCancelled) { setEachCancelled(false); finishEach(eachQueue.length + 1); return; }
     if (!completedArchive) return;
-    if (eachQueue.length === 0) {
-      setEachRunning(false);
-      if (eachIssues.current.length > 0) {
-        setCompletedArchive({ ...completedArchive, issues: [...eachIssues.current, ...completedArchive.issues] });
-        eachIssues.current = [];
-      }
-      return;
-    }
-    eachIssues.current.push(...completedArchive.issues);
+    eachDone.current.push(completedArchive);
+    if (eachQueue.length === 0) { finishEach(0); return; }
     const [next, ...rest] = eachQueue;
     setEachQueue(rest);
     setCompletedArchive(null);
     draft.reset();
     setOutputConfirmed(false);
     void addLaunchPaths([next]).then((added) => { if (added) setQuickCompress({ paths: [next], extension: "zip" }); });
-  }, [eachRunning, eachQueue, completedArchive, compressionError]);
-  const quickDialogOpen = eachRunning || quickPreparing || extractionController.state !== null || compressionProgress !== null || completedArchive !== null || compressionError !== null;
+  }, [eachRunning, eachQueue, completedArchive, compressionError, eachCancelled]);
+  const quickDialogOpen = eachRunning || quickPreparing || extractionController.state !== null || compressionProgress !== null || completedArchive !== null || eachSummary !== null || compressionError !== null;
   // The job window starts hidden and appears with its first dialog already drawn.
   useEffect(() => {
     if (!quickMode || !quickDialogOpen) return;
@@ -832,14 +827,18 @@ function App() {
   // The "file already exists" question needs more room than the small job window has.
   // Every other dialog (progress, password, result) gets exactly the height its content needs;
   // the multi-archive list is wider.
+  const progressDetailed = useProgressDetailed();
   const quickConflict = extractionController.state?.phase === "conflict";
-  const quickSummary = extractionController.state?.phase === "done" && extractionController.state.kind === "batch";
+  const quickSummary = eachSummary !== null || (extractionController.state?.phase === "done" && extractionController.state.kind === "batch");
   // Changes whenever a different dialog is drawn.
-  const quickView = `${extractionController.state?.phase ?? ""} ${compressionProgress !== null || quickPreparing} ${completedArchive !== null} ${compressionError !== null}`;
+  const quickView = `${extractionController.state?.phase ?? ""} ${compressionProgress !== null || quickPreparing} ${compressionProgress?.phase ?? ""} ${Boolean(compressionProgress?.currentFile)} ${progressDetailed} ${extractionController.state?.phase === "running" ? `${extractionController.state.progress?.phase ?? ""} ${Boolean(extractionController.state.progress?.currentFile)}` : ""} ${completedArchive !== null} ${eachSummary !== null} ${compressionError !== null}`;
+  // Centred when it first appears; afterwards it stays where the user moved it.
+  const quickPlaced = useRef(false);
   useEffect(() => {
     if (!quickMode) return;
     const appWindow = getCurrentWindow();
     const resize = async () => {
+      let sized = quickConflict;
       const width = quickConflict || quickSummary ? 520 : 460;
       if (quickConflict || quickSummary) await appWindow.setSize(new LogicalSize(width, 440));
       if (!quickConflict) {
@@ -847,8 +846,12 @@ function App() {
         await new Promise((resolve) => window.setTimeout(resolve, 50));
         const height = dialogContentHeight();
         if (height) await appWindow.setSize(new LogicalSize(width, Math.min(520, Math.max(140, height))));
+        sized = Boolean(height);
       }
-      await appWindow.center();
+      if (!quickPlaced.current) {
+        await appWindow.center();
+        quickPlaced.current = sized;
+      }
     };
     void resize().catch(() => undefined);
   }, [quickMode, quickConflict, quickSummary, quickView]);
@@ -920,6 +923,13 @@ function App() {
   };
   const openCompletedArchive = async () => {
     if (!completedArchive) return;
+    // The small job window cannot show an archive: another window opens it and this one closes.
+    if (quickMode) {
+      try { await openNewWindow(false, completedArchive.path); }
+      catch (reason) { setCompressionError(String(reason)); }
+      setCompletedArchive(null);
+      return;
+    }
     try {
       const listing = await listArchive(completedArchive.path);
       setArchive(listing);
@@ -951,6 +961,24 @@ function App() {
       ? 100
       : Math.min(99, Math.floor(compressionShare(compressionProgress, draft.entries.filter((entry) => entry.directory).length) * 100))
     : 0;
+  // The percent also shows in the window title and on the taskbar button, for a minimized window.
+  const windowTitle = useRef<string | null>(null);
+  const titlePercent = compressionProgress && compressionProgress.phase !== "preparing" ? progressPercent : null;
+  useEffect(() => {
+    const appWindow = getCurrentWindow();
+    const show = async () => {
+      if (titlePercent === null) {
+        if (windowTitle.current === null) return;
+        await appWindow.setTitle(windowTitle.current);
+        await appWindow.setProgressBar({ status: ProgressBarStatus.None });
+        return;
+      }
+      windowTitle.current ??= await appWindow.title();
+      await appWindow.setTitle(`${tr("{0}% 압축 중", titlePercent)} - ${windowTitle.current}`);
+      await appWindow.setProgressBar({ status: ProgressBarStatus.Normal, progress: titlePercent });
+    };
+    void show().catch(() => undefined);
+  }, [titlePercent]);
 
   const settingsPanel = (
     <div className="zip-create-form zip-draft-settings">
@@ -1007,13 +1035,16 @@ function App() {
               <h2 id="zip-progress-title">{tr("압축 중")}</h2>
             </header>
             <div className="workbench-confirm-dialog__body zip-extract-body">
-              <p>{cancelRequested ? tr("취소 요청을 처리하고 있습니다…") : !compressionProgress || compressionProgress.phase === "preparing" ? tr("압축할 파일을 확인하고 있습니다.") : compressionFinishing ? tr("압축 파일을 마무리하고 있습니다.") : tr("파일을 ZIP으로 압축하고 있습니다.")}</p>
+              {cancelRequested ? <p>{tr("취소 요청을 처리하고 있습니다…")}</p>
+                : !compressionProgress || compressionProgress.phase === "preparing" ? <p>{tr("압축할 파일을 확인하고 있습니다.")}</p>
+                : compressionFinishing ? <p>{tr("압축 파일을 마무리하고 있습니다.")}</p>
+                : <JobTarget message="{0} 파일로 압축하고 있습니다." path={outputPath} />}
               <div className="zip-progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent}><div style={{ width: `${progressPercent}%` }} /></div>
-              <span className="zip-progress-detail">{compressionProgress?.phase === "preparing"
-                ? `${compressionProgress.completedEntries.toLocaleString()} / ${compressionProgress.totalEntries.toLocaleString()}${tr("개 항목 확인")}`
-                : compressionProgress
-                ? `${progressPercent}% · ${compressionProgress.completedEntries.toLocaleString()} / ${compressionProgress.totalEntries.toLocaleString()}${tr("개 항목")} · ${formatFileSize(compressionProgress.completedBytes)} / ${formatFileSize(compressionProgress.totalBytes)}`
-                : `${draft.scanned.toLocaleString()}${tr("개 항목 확인")}`}</span>
+              {compressionProgress && compressionProgress.phase !== "preparing"
+                ? <JobProgress progress={compressionProgress} folders={draft.entries.filter((entry) => entry.directory).length} percent={progressPercent} formatSize={formatFileSize} />
+                : <span className="zip-progress-detail">{compressionProgress
+                  ? `${compressionProgress.completedEntries.toLocaleString()} / ${compressionProgress.totalEntries.toLocaleString()}${tr("개 항목 확인")}`
+                  : `${draft.scanned.toLocaleString()}${tr("개 항목 확인")}`}</span>}
             </div>
             <footer className="workbench-confirm-dialog__footer">
               {/* Reading the files cannot be stopped half-way; the one-shot job just ends. */}
@@ -1024,21 +1055,32 @@ function App() {
       ) : null}
       {compressionError ? <div className="zip-operation-backdrop"><section className="zip-operation-dialog zip-error-dialog" role="alertdialog" aria-modal="true" aria-labelledby="zip-error-title" aria-describedby="zip-error-message"><h2 id="zip-error-title" data-tauri-drag-region>{tr("압축 오류")}</h2><p id="zip-error-message">{trError(compressionError)}</p><footer><button className="zip-button primary" autoFocus onClick={() => setCompressionError(null)}>{tr("확인")}</button></footer></section></div> : null}
       {completedArchive ? (
-        <div className="zip-operation-backdrop">
-          <section className="zip-operation-dialog" role="dialog" aria-modal="true" aria-labelledby="zip-complete-title">
-            <h2 id="zip-complete-title" data-tauri-drag-region>{tr("압축 완료")}</h2>
-            <p>{completedArchive.entries.toLocaleString()}{tr("개 항목을 압축했습니다. (")}{formatFileSize(completedArchive.size)})</p>
-            <p>{tr("소요 시간")}{" "}{formatElapsedTime(completedArchive.elapsedMs)}</p>
-            <p className="zip-complete-path" title={completedArchive.path}>{completedArchive.path}</p>
-            <CompressionIssues issues={completedArchive.issues} />
-            <footer>
-              <button className="zip-button" onClick={() => { void openCompletedFolder(); }}>{tr("폴더 열기")}</button>
-              <button className="zip-button" onClick={() => setCompletedArchive(null)}>{tr("닫기")}</button>
-              {quickMode ? null : <button className="zip-button primary" onClick={() => { void openCompletedArchive(); }}>{tr("압축 파일 열기")}</button>}
+        <div className="workbench-confirm-dialog__backdrop" role="presentation">
+          <div className="workbench-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="zip-complete-title">
+            <header className="workbench-confirm-dialog__header" data-tauri-drag-region>
+              <h2 id="zip-complete-title">{tr("압축 완료")}</h2>
+              <button type="button" className="workbench-confirm-dialog__close" aria-label={tr("닫기")} onClick={() => setCompletedArchive(null)}><Codicon name="close" /></button>
+            </header>
+            <div className="workbench-confirm-dialog__body zip-extract-body">
+              <p>{[
+                `${completedArchive.entries.toLocaleString()}${tr("개 항목을 압축했습니다.")}`,
+                tr("원본 {0} → 압축 파일 {1}", formatFileSize(completedArchive.inputBytes), formatFileSize(completedArchive.size)),
+                `${tr("소요 시간")}: ${formatDuration(completedArchive.elapsedMs)}${averageSpeed(completedArchive.inputBytes, completedArchive.elapsedMs, formatFileSize)}`,
+                completedArchive.path,
+              ].join("\n")}</p>
+              <CompressionIssues issues={completedArchive.issues} />
+            </div>
+            <footer className="workbench-confirm-dialog__footer">
+              <button type="button" className="workbench-confirm-dialog__button" onClick={() => { void openCompletedFolder(); }}>{tr("폴더 열기")}</button>
+              <button type="button" className="workbench-confirm-dialog__button" onClick={() => { void openCompletedArchive(); }}>{tr("압축 파일 열기")}</button>
+              <button type="button" className="workbench-confirm-dialog__button workbench-confirm-dialog__button--primary" autoFocus onClick={() => setCompletedArchive(null)}>{tr("확인")}</button>
             </footer>
-          </section>
+          </div>
         </div>
       ) : null}
+      {eachSummary ? <CompressEachSummary items={eachSummary.items} notRun={eachSummary.notRun} onClose={() => setEachSummary(null)} onOpenFolder={() => {
+        void openOutputFolder(eachSummary.items[0].path).catch((reason) => { setEachSummary(null); setError(String(reason)); });
+      }} /> : null}
       {renameTarget ? <RenameDialog request={{ name: renameTarget.entry.name, directory: renameTarget.entry.directory }} siblings={renameTarget.siblings} onCancel={() => setRenameTarget(null)} onSubmit={(name) => {
         const target = renameTarget;
         setRenameTarget(null);

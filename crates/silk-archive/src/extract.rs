@@ -137,6 +137,8 @@ unsafe extern "C" {
         conflict: Option<SdkConflictCallback>,
         conflict_context: *mut c_void,
         result: *mut SdkExtractResult,
+        current_name: *mut c_char,
+        current_name_size: u32,
     ) -> c_int;
 }
 
@@ -147,6 +149,25 @@ pub struct ExtractResult {
     pub format: String,
     pub extracted: usize,
     pub skipped: usize,
+    /// Bytes of the archive file, all its numbered volumes included; 0 when not known.
+    pub archive_size: u64,
+}
+
+fn archive_size(archive: &Path) -> u64 {
+    let size = |path: &Path| fs::metadata(path).map_or(0, |metadata| metadata.len());
+    let name = archive.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // Volumes named like "a.part1.rar" or "a.z01" are not added up, so their total stays unknown.
+    if name.ends_with(".rar") && name.contains(".part") || archive.with_extension("z01").exists() {
+        return 0;
+    }
+    if !name.ends_with(".001") {
+        return size(archive);
+    }
+    (1..)
+        .map(|number| archive.with_extension(format!("{number:03}")))
+        .take_while(|volume| volume.is_file())
+        .map(|volume| size(&volume))
+        .sum()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -169,6 +190,7 @@ pub fn test_archive<F: FnMut(CreateProgress)>(
         return Err("압축 파일을 찾을 수 없습니다.".into());
     }
     on_progress(CreateProgress {
+        current_file: None,
         phase: "preparing".into(),
         completed_bytes: 0,
         total_bytes: 0,
@@ -237,7 +259,17 @@ fn extract_once_ex<F: FnMut(CreateProgress)>(
         .map(|value| c_string(value, "암호가 올바르지 않습니다."))
         .transpose()?;
     let only_pointers: Vec<*const c_char> = only.iter().map(|value| value.as_ptr()).collect();
-    let mut context = SdkProgressContext { cancelled, on_progress };
+    // The SDK writes the name of the entry it is on here, then reports progress.
+    let mut name_buffer = vec![0 as c_char; 4096];
+    let name_length = name_buffer.len() as u32;
+    let name_pointer = name_buffer.as_mut_ptr();
+    let current_name = move || {
+        // SAFETY: the buffer outlives the extraction, stays NUL-terminated, and the SDK does not
+        // write to it while a progress report is running.
+        let bytes = unsafe { std::ffi::CStr::from_ptr(name_pointer) }.to_bytes();
+        (!bytes.is_empty()).then(|| String::from_utf8_lossy(bytes).into_owned())
+    };
+    let mut context = SdkProgressContext { cancelled, on_progress, current_file: Some(&current_name) };
     let mut result = SdkExtractResult {
         extracted: 0,
         skipped: 0,
@@ -262,6 +294,8 @@ fn extract_once_ex<F: FnMut(CreateProgress)>(
             ask.as_ref().map(|_| sdk_conflict as SdkConflictCallback),
             ask.as_mut().map_or(std::ptr::null_mut(), |handler| (handler as *mut ConflictHandler<'_>).cast()),
             &mut result,
+            name_pointer,
+            name_length,
         )
     };
     if cancelled.load(Ordering::Relaxed) {
@@ -380,6 +414,7 @@ pub fn extract_entries_ask<F: FnMut(CreateProgress)>(
     let output_dir = fs::canonicalize(output_dir).map_err(|error| error.to_string())?;
     let report = |on_progress: &mut F, phase: &str| {
         on_progress(CreateProgress {
+            current_file: None,
             phase: phase.into(),
             completed_bytes: 0,
             total_bytes: 0,
@@ -399,6 +434,7 @@ pub fn extract_entries_ask<F: FnMut(CreateProgress)>(
         let (format, extracted, skipped) =
             extract_once(archive, &output_dir, password, overwrite, false, &only, cancelled, &mut on_progress, ask.take())?;
         on_progress(CreateProgress {
+            current_file: None,
             phase: "finalizing".into(),
             completed_bytes: 1,
             total_bytes: 1,
@@ -407,6 +443,7 @@ pub fn extract_entries_ask<F: FnMut(CreateProgress)>(
         });
         return Ok(ExtractResult {
             output_dir: display_dir,
+            archive_size: archive_size(archive),
             format,
             extracted: extracted as usize,
             skipped: skipped as usize,
@@ -434,6 +471,7 @@ pub fn extract_entries_ask<F: FnMut(CreateProgress)>(
                 extract_once(&staged[0], &output_dir, None, overwrite, false, &only, cancelled, &mut on_progress, ask.take())?;
             return Ok(ExtractResult {
                 output_dir: display_dir,
+                archive_size: archive_size(archive),
                 format: format!("{format}+tar"),
                 extracted: extracted as usize,
                 skipped: skipped as usize,
@@ -445,6 +483,7 @@ pub fn extract_entries_ask<F: FnMut(CreateProgress)>(
     let (moved, kept) = move_tree(&stage.0, &output_dir, overwrite)?;
     let _ = (extracted, skipped);
     on_progress(CreateProgress {
+        current_file: None,
         phase: "finalizing".into(),
         completed_bytes: 1,
         total_bytes: 1,
@@ -453,6 +492,7 @@ pub fn extract_entries_ask<F: FnMut(CreateProgress)>(
     });
     Ok(ExtractResult {
         output_dir: display_dir,
+        archive_size: archive_size(archive),
         format,
         extracted: moved,
         skipped: kept + skipped as usize,
@@ -660,7 +700,7 @@ pub fn update_archive<F: FnMut(CreateProgress)>(
         .filter(|value| !value.is_empty())
         .map(|value| c_string(value, "암호가 올바르지 않습니다."))
         .transpose()?;
-    let mut context = SdkProgressContext { cancelled, on_progress: &mut on_progress };
+    let mut context = SdkProgressContext { cancelled, on_progress: &mut on_progress, current_file: None };
     let mut result = SdkExtractResult {
         extracted: 0,
         skipped: 0,

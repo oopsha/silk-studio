@@ -7,7 +7,7 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
     time::{Instant, UNIX_EPOCH},
@@ -26,6 +26,7 @@ unsafe extern "C" {
         progress_context: *mut c_void,
         timings: *mut SdkFileTiming,
         states: *mut u8,
+        current: *mut u32,
     ) -> c_int;
     fn silk_7zip_gzip_file(
         input_path: *const c_char,
@@ -136,6 +137,8 @@ pub struct CreateProgress {
     pub total_bytes: u64,
     pub completed_entries: usize,
     pub total_entries: usize,
+    /// Path inside the archive of the file taken up most recently, while compressing.
+    pub current_file: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1350,6 +1353,7 @@ fn convert_zip_to_pkware_split(
 pub(crate) struct SdkProgressContext<'a, F> {
     pub(crate) cancelled: &'a AtomicBool,
     pub(crate) on_progress: &'a mut F,
+    pub(crate) current_file: Option<&'a dyn Fn() -> Option<String>>,
 }
 
 pub(crate) unsafe extern "C" fn sdk_progress<F: FnMut(CreateProgress)>(
@@ -1363,7 +1367,9 @@ pub(crate) unsafe extern "C" fn sdk_progress<F: FnMut(CreateProgress)>(
     if context.cancelled.load(Ordering::Relaxed) {
         return 1;
     }
+    let current_file = context.current_file.and_then(|name| name());
     (context.on_progress)(CreateProgress {
+        current_file,
         phase: "writing".into(),
         completed_bytes: completed_bytes.min(total_bytes),
         total_bytes,
@@ -1425,9 +1431,17 @@ fn create_with_7zip_sdk<F: FnMut(CreateProgress)>(
         .map(|value| c_string(value, "암호에 지원하지 않는 문자가 포함되어 있습니다."))
         .transpose()?;
 
+    // The engine stores the index of each file as it opens it.
+    let current = AtomicU32::new(u32::MAX);
+    let current_name = || {
+        sources
+            .get(current.load(Ordering::Relaxed) as usize)
+            .map(|source| source.archive_path.clone())
+    };
     let mut context = SdkProgressContext {
         cancelled,
         on_progress,
+        current_file: Some(&current_name),
     };
     let input_count = u32::try_from(inputs.len()).map_err(|_| "압축 항목 수가 너무 많습니다.")?;
     let mut timings = diagnostics
@@ -1450,6 +1464,7 @@ fn create_with_7zip_sdk<F: FnMut(CreateProgress)>(
             (&mut context as *mut SdkProgressContext<'_, F>).cast(),
             timings.as_mut().map_or(std::ptr::null_mut(), Vec::as_mut_ptr),
             states.as_mut_ptr(),
+            current.as_ptr(),
         )
     };
     if let (Some(diagnostics), Some(timings)) = (diagnostics, timings) {
@@ -1532,6 +1547,7 @@ fn write_split_zip<F: FnMut(CreateProgress)>(
         return Err("압축 작업이 취소되었습니다.".into());
     }
     on_progress(CreateProgress {
+        current_file: None,
         phase: "finalizing".into(),
         completed_bytes: total_bytes,
         total_bytes,
@@ -1662,6 +1678,7 @@ fn write_split_seven_zip<F: FnMut(CreateProgress)>(
         None,
     )?;
     on_progress(CreateProgress {
+        current_file: None,
         phase: "finalizing".into(),
         completed_bytes: total_bytes,
         total_bytes,
@@ -1862,6 +1879,7 @@ fn read_all_metadata<F: FnMut(CreateProgress)>(
         while !workers.iter().all(|worker| worker.is_finished()) {
             std::thread::sleep(std::time::Duration::from_millis(100));
             on_progress(CreateProgress {
+                current_file: None,
                 phase: "preparing".into(),
                 completed_bytes: 0,
                 total_bytes: 0,
@@ -2031,6 +2049,7 @@ fn gzip_file<F: FnMut(CreateProgress)>(
     let mut context = SdkProgressContext {
         cancelled,
         on_progress,
+        current_file: None,
     };
     let status = unsafe {
         silk_7zip_gzip_file(
@@ -2098,6 +2117,7 @@ fn write_gzip<F: FnMut(CreateProgress)>(
             cancelled,
             &mut |progress: CreateProgress| {
                 on_progress(CreateProgress {
+                    current_file: None,
                     completed_bytes: progress.completed_bytes / 5,
                     ..progress
                 })
@@ -2118,6 +2138,7 @@ fn write_gzip<F: FnMut(CreateProgress)>(
                     * u128::from(total_bytes - tar_share)
                     / u128::from(progress.total_bytes.max(1))) as u64;
                 on_progress(CreateProgress {
+                    current_file: None,
                     completed_bytes: tar_share + compressed,
                     total_bytes,
                     completed_entries: entries,
@@ -2128,6 +2149,7 @@ fn write_gzip<F: FnMut(CreateProgress)>(
         )?;
     }
     on_progress(CreateProgress {
+        current_file: None,
         phase: "finalizing".into(),
         completed_bytes: total_bytes,
         total_bytes,
@@ -2192,6 +2214,7 @@ fn write_archive<F: FnMut(CreateProgress)>(
         return Err("저장 위치에 같은 이름의 파일이 아닌 항목이 있습니다.".into());
     }
     on_progress(CreateProgress {
+        current_file: None,
         phase: "preparing".into(),
         completed_bytes: 0,
         total_bytes: 0,
@@ -2248,6 +2271,7 @@ fn write_archive<F: FnMut(CreateProgress)>(
         })
         .ok_or("압축할 전체 파일 크기가 너무 큽니다.")?;
     on_progress(CreateProgress {
+        current_file: None,
         phase: "writing".into(),
         completed_bytes: 0,
         total_bytes,
@@ -2311,6 +2335,7 @@ fn write_archive<F: FnMut(CreateProgress)>(
         diagnostics,
     )?;
     on_progress(CreateProgress {
+        current_file: None,
         phase: "finalizing".into(),
         completed_bytes: total_bytes,
         total_bytes,

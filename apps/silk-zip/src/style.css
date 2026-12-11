@@ -49,10 +49,23 @@ button, select { font:inherit; color:inherit; }
 .zip-licenses-dialog { box-sizing:border-box; width:min(760px,100%); height:100%; }
 .zip-licenses-dialog pre { flex:1; min-height:0; overflow:auto; margin:0; padding:10px; border:1px solid var(--color-border); border-radius:4px; font-size:11px; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
 .zip-error-dialog p { max-height:40vh; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap; }
-.zip-progress-track { height:8px; overflow:hidden; border-radius:4px; background:var(--color-border); }
+.zip-progress-track { flex-shrink:0; height:8px; overflow:hidden; border-radius:4px; background:var(--color-border); }
 .zip-progress-track > div { height:100%; background:var(--color-focus-border); transition:width 120ms linear; }
 .zip-progress-detail { color:var(--color-description); font-size:12px; }
-.zip-complete-path { overflow-wrap:anywhere; font-size:12px; }
+.zip-progress-summary { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.zip-progress-toggle { display:flex; align-items:center; gap:4px; padding:2px 4px; border:0; border-radius:4px; background:transparent; color:var(--color-description); font-size:12px; cursor:pointer; }
+.zip-progress-toggle:hover { background:var(--color-border); }
+.zip-extract-body .zip-progress-target { flex-shrink:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.zip-progress-file { flex-shrink:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.zip-speed-graph { display:flex; flex-shrink:0; gap:6px; height:70px; }
+.zip-speed-axis { display:flex; flex-direction:column; justify-content:space-between; align-items:flex-end; min-width:56px; font-size:10px; line-height:1; white-space:nowrap; opacity:.65; }
+.zip-speed-plot { position:relative; flex:1; min-width:0; border:1px solid var(--color-border); border-radius:4px; overflow:hidden; }
+.zip-speed-plot svg { display:block; width:100%; height:100%; }
+.zip-speed-plot rect { fill:var(--color-focus-border); opacity:.12; }
+.zip-speed-plot path { fill:none; stroke:var(--color-border); stroke-width:1; vector-effect:non-scaling-stroke; }
+.zip-speed-plot polygon { fill:var(--color-focus-border); opacity:.35; }
+.zip-speed-plot polyline { fill:none; stroke:var(--color-focus-border); stroke-width:1.5; vector-effect:non-scaling-stroke; }
+.zip-speed-plot span { position:absolute; top:4px; right:8px; font-size:12px; color:var(--color-foreground); }
 .zip-complete-issues { flex-shrink:0; max-height:150px;overflow:auto; padding:6px 8px; border:1px solid var(--color-border); border-radius:4px; font-size:12px; user-select:text; }
 .zip-complete-issues strong { display:block; font-weight:600; }
 .zip-complete-issues ul { margin:2px 0 6px; padding-left:16px; overflow-wrap:anywhere; color:var(--color-description); }
