@@ -29,7 +29,7 @@ Open the **Connections** panel in the sidebar and click **New Connection** to op
 
 Click **Test** to verify the credentials (and any tunnel — see below) without saving. Once saved, a **Connect** button appears.
 
-**Passwords are never stored in plain text or in exported files.** They go through your OS's credential store (Windows Credential Manager, macOS Keychain, or the Linux Secret Service) via the same mechanism used for AI provider API keys.
+**Passwords are never stored in plain text or in exported files.** They are kept apart from settings (Windows Credential Manager, an encrypted file in the app data folder on macOS, or the Linux Secret Service), the same way as AI provider API keys.
 
 ### Connecting through a tunnel
 
@@ -168,7 +168,7 @@ Silk's AI chat is **bring-your-own-key**: you connect your own account with a su
 3. Pick a **Model** from the preset list (or type one, for Custom).
 4. Paste your **API key** and click Save. **Test Connection** confirms it works before you rely on it.
 
-Your key is stored in your OS credential store, the same way connection passwords are — never in plain settings files.
+Your key is stored the same way connection passwords are, never in plain settings files: in an encrypted file in the app data folder on macOS, and in Windows Credential Manager on Windows. The macOS file protects less than Keychain does: programs running under your account can recover its contents.
 
 ### Using it
 

@@ -919,7 +919,12 @@ pub fn run() {
             // otherwise, leaving orphaned `session-manager-plugin.exe`/`java` processes behind
             // (confirmed: an orphaned session-manager-plugin.exe holds a lock on its own .exe,
             // which then blocks a later `cargo build` from touching it).
-            if let tauri::RunEvent::ExitRequested { .. } = event {
+            // macOS의 ⌘Q(앱 메뉴 종료)는 ExitRequested 없이 Exit만 보내므로 둘 다 처리한다.
+            // 정리 작업은 두 번 실행돼도 문제없다.
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
                 shutdown_runtime(app_handle);
             }
         });

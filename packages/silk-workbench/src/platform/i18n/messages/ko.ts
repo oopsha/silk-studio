@@ -180,9 +180,9 @@ export const koMessages = {
     ai: {
       title: "AI",
       introDev:
-        "BYOK(Bring Your Own Key)로 제공자 API를 직접 연결합니다. 개발 모드에서는 localStorage에 보관합니다. Keychain에 있던 키는 처음 한 번 암호를 허용하면 자동 이전되고, 이후에는 요청이 없습니다. 릴리즈 빌드에서는 OS 키링을 사용합니다.",
+        "BYOK(Bring Your Own Key)로 제공자 API를 직접 연결합니다. 개발 모드에서는 localStorage에 보관합니다. Keychain에 있던 키는 처음 한 번 암호를 허용하면 자동 이전되고, 이후에는 요청이 없습니다. 릴리즈 빌드에서는 macOS는 암호화 파일, 그 밖의 OS는 키링을 사용합니다.",
       introRelease:
-        "BYOK(Bring Your Own Key)로 제공자 API를 직접 연결합니다. API 키는 configuration이 아니라 OS 자격 증명 저장소(키링)에 provider별로 보관됩니다.",
+        "BYOK(Bring Your Own Key)로 제공자 API를 직접 연결합니다. API 키는 configuration이 아니라 별도의 저장소(macOS는 앱 데이터 폴더의 암호화 파일, 그 밖의 OS는 키링)에 provider별로 보관됩니다.",
       enable: "AI 어시스턴트 사용",
       enableHint: "AI Chat 패널과 어시스턴트 기능을 사용합니다.",
       provider: "제공자",
@@ -198,14 +198,14 @@ export const koMessages = {
       apiKeyDescGemini:
         "Google AI Studio 키. Free Tier는 프로젝트 RPM/TPM/RPD 한도가 있으며, 빌링 미연결 시 초과분 자동 과금은 없습니다.",
       apiKeyDescDefault:
-        "제공자 API 키입니다. 저장 시 OS 키링에만 기록되며 localStorage에는 남지 않습니다.",
-      keyPlaceholderReplace: "OS 키링에 저장됨 — 바꾸려면 새 키를 입력",
+        "제공자 API 키입니다. 저장 시 앱의 비밀 저장소에만 기록되며 localStorage에는 남지 않습니다.",
+      keyPlaceholderReplace: "저장됨 — 바꾸려면 새 키를 입력",
       keyStored: "이 제공자에 키가 저장되어 있습니다",
       keyMissing: "이 제공자에 저장된 키가 없습니다",
       testConnection: "연결 테스트",
       enterKeyToSave: "저장할 API 키를 입력하세요.",
-      keySaved: "API 키를 OS 키링에 저장했습니다.",
-      keyRemoved: "OS 키링에서 API 키를 삭제했습니다.",
+      keySaved: "API 키를 저장했습니다.",
+      keyRemoved: "API 키를 삭제했습니다.",
       testSucceeded: "연결 테스트에 성공했습니다.",
       testFailed: "연결 테스트에 실패했습니다.",
       saveFailed: "API 키 저장에 실패했습니다.",
@@ -539,7 +539,7 @@ export const koMessages = {
       introDev:
         "개발 모드: 비밀번호는 localStorage에 보관합니다. Keychain에만 있던 값은 처음 한 번 암호를 허용하면 자동으로 이전되며, 이후에는 암호 창이 뜨지 않습니다.",
       introRelease:
-        "비밀번호는 Windows Credential Manager / macOS Keychain 등 OS 보안 저장소에 보관됩니다. Database/Schema 적용 방식은 드라이버마다 다릅니다.",
+        "비밀번호는 macOS에서는 앱 데이터 폴더의 암호화 파일에, Windows에서는 자격 증명 관리자에 보관됩니다. Database/Schema 적용 방식은 드라이버마다 다릅니다.",
       name: "이름",
       namePlaceholder: "Local Oracle",
       driver: "드라이버",
