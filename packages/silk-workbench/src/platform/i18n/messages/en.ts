@@ -183,9 +183,9 @@ export const enMessages = {
     ai: {
       title: "AI",
       introDev:
-        "Connect provider APIs with BYOK (Bring Your Own Key). In development mode keys are kept in localStorage. Keychain keys migrate once if you allow access. Release builds use the OS keyring.",
+        "Connect provider APIs with BYOK (Bring Your Own Key). In development mode keys are kept in localStorage. Keychain keys migrate once if you allow access. Release builds use an encrypted file on macOS and the OS keyring elsewhere.",
       introRelease:
-        "Connect provider APIs with BYOK (Bring Your Own Key). API keys are stored per provider in the OS credential store (keyring), not in configuration.",
+        "Connect provider APIs with BYOK (Bring Your Own Key). API keys are stored per provider outside configuration: in an encrypted file in the app data folder on macOS, and in the OS keyring elsewhere.",
       enable: "Enable AI Assistant",
       enableHint: "Use the AI Chat panel and assistant features.",
       provider: "Provider",
@@ -200,14 +200,14 @@ export const enMessages = {
       apiKeyDescGemini:
         "Google AI Studio key. Free Tier has project RPM/TPM/RPD limits; without billing, overages are not auto-charged.",
       apiKeyDescDefault:
-        "Provider API key. Saved only to the OS keyring, not localStorage.",
-      keyPlaceholderReplace: "Saved in OS keyring — enter a new key to replace",
+        "Provider API key. Saved only to the app's secret store, not localStorage.",
+      keyPlaceholderReplace: "Saved — enter a new key to replace",
       keyStored: "Key stored for this provider",
       keyMissing: "No key stored for this provider",
       testConnection: "Test connection",
       enterKeyToSave: "Enter an API key to save.",
-      keySaved: "API key saved to the OS keyring.",
-      keyRemoved: "API key removed from the OS keyring.",
+      keySaved: "API key saved.",
+      keyRemoved: "API key removed.",
       testSucceeded: "Connection test succeeded.",
       testFailed: "Connection test failed.",
       saveFailed: "Failed to save API key.",
@@ -541,7 +541,7 @@ export const enMessages = {
       introDev:
         "Development mode: passwords are kept in localStorage. Values that existed only in the Keychain migrate once when you allow access; after that no password prompt appears.",
       introRelease:
-        "Passwords are stored in the OS credential store (Windows Credential Manager / macOS Keychain). How Database/Schema apply differs by driver.",
+        "Passwords are stored in an encrypted file in the app data folder on macOS, and in Windows Credential Manager on Windows. How Database/Schema apply differs by driver.",
       name: "Name",
       namePlaceholder: "Local Oracle",
       driver: "Driver",

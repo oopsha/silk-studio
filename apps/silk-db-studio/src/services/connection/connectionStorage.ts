@@ -14,7 +14,7 @@ export function isKnownDriverId(value: unknown): value is ConnectionDriverId {
   return typeof value === "string" && KNOWN_DRIVER_IDS.has(value);
 }
 
-/** Persisted shape — passwords live in the OS credential store, not here. */
+/** Persisted shape — passwords live in the secret store (src-tauri/src/secrets), not here. */
 export type StoredConnectionProfile = {
   id: string;
   name: string;
