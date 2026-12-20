@@ -2,6 +2,15 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "title": "Silk Zip",
+        "width": 1100,
+        "height": 720,
+        "minWidth": 988,
+        "minHeight": 628,
+        "visible": false,
+        "dragDropEnabled": true,
+        "backgroundColor": "#191a1b",
         "decorations": true,
         "hiddenTitle": true,
         "titleBarStyle": "Overlay"
