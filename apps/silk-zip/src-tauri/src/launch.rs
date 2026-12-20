@@ -115,6 +115,12 @@ fn gather(request: LaunchRequest) -> Option<LaunchRequest> {
 /// The request from the command line. `None` for a plain start; the process exits right away
 /// when it only handed its paths to the process that collects the burst.
 pub fn from_environment() -> Option<LaunchRequest> {
+    #[cfg(target_os = "macos")]
+    if std::env::args().skip(1).all(|arg| arg.starts_with("-psn")) {
+        if let Some(request) = finder_request() {
+            return Some(request);
+        }
+    }
     let request = parse_args(std::env::args().skip(1))?;
     if request.batch {
         return Some(request);
@@ -123,6 +129,37 @@ pub fn from_environment() -> Option<LaunchRequest> {
         Some(merged) => Some(merged),
         None => std::process::exit(0),
     }
+}
+
+/// The Finder extension is sandboxed and cannot pass arguments to the app it starts, so it leaves
+/// the command line, one argument per line, in `<app data>/requests/<id>.request` and starts the
+/// app plainly. Each process claims the oldest fresh file (a rename, so two never take the same one).
+#[cfg(target_os = "macos")]
+fn finder_request() -> Option<LaunchRequest> {
+    let directory = std::path::PathBuf::from(std::env::var_os("HOME")?)
+        .join("Library/Application Support/com.oopsha.silk-zip/requests");
+    let mut files: Vec<_> = std::fs::read_dir(&directory)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "request"))
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    files.sort();
+    for (modified, file) in files {
+        let claimed = file.with_extension("claimed");
+        if std::fs::rename(&file, &claimed).is_err() {
+            continue; // another process took it
+        }
+        let text = std::fs::read_to_string(&claimed);
+        let _ = std::fs::remove_file(&claimed);
+        let fresh = modified.elapsed().is_ok_and(|age| age < std::time::Duration::from_secs(30));
+        if let (Ok(text), true) = (text, fresh) {
+            if let Some(request) = parse_args(text.lines().map(str::to_string)) {
+                return Some(request);
+            }
+        }
+    }
+    None
 }
 
 /// `path` itself when nothing exists there, else the first free `name (2).ext`, `name (3).ext`, …

@@ -1004,7 +1004,7 @@ function App() {
     </div>
   );
   return (
-    <main className={quickMode ? "zip-app zip-app--quick" : "zip-app"}>
+    <main className={quickMode ? (detectWorkbenchPlatform() === "mac" ? "zip-app zip-app--quick zip-app--mac" : "zip-app zip-app--quick") : "zip-app"}>
       {detectWorkbenchPlatform() === "windows" || detectWorkbenchPlatform() === "mac" ? <TitleBar /> : <div className="zip-menubar"><Menubar /></div>}
       {SHOW_COMMAND_BAR ? (
         <CommandBar

@@ -175,6 +175,11 @@ button, select { font:inherit; color:inherit; }
 .zip-app--quick .zip-operation-dialog, .zip-app--quick .workbench-confirm-dialog { box-sizing:border-box; width:100%; height:100%; max-height:none; border:0; border-radius:0; box-shadow:none; }
 /* Keeps the buttons on the bottom edge when the window is taller than the content. */
 .zip-app--quick .workbench-confirm-dialog__body { flex:1; min-height:0; overflow:auto; }
+/* macOS: the window controls float over the top-left corner (overlay title bar), so the title starts to their right on the same row (about 32px high, centred on them) (the progress dialog has no header and starts below them). */
+.zip-app--quick.zip-app--mac .workbench-confirm-dialog__header { padding:6px 16px 6px 84px; }
+.zip-app--quick.zip-app--mac .zip-operation-dialog { padding-top:46px; }
+/* The red window button already closes the window. */
+.zip-app--quick.zip-app--mac .workbench-confirm-dialog__close { display:none; }
 .zip-batch { display:flex; flex-direction:column; gap:8px; margin:0; padding:0; list-style:none; max-height:240px; overflow:auto; }
 .zip-batch li { display:flex; flex-direction:column; gap:2px; overflow-wrap:anywhere; }
 .zip-batch span { color:var(--color-description); }
