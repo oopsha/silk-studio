@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds build/SilkZipFinder.appex (a Finder Sync extension) without Xcode, for `bundle.macOS.files`
 # in tauri.macos.conf.json. Universal by default; ARCHS="arm64" builds one architecture.
-# SIGN_IDENTITY signs it (default "-", ad hoc); a release needs the Developer ID Application identity.
+# SIGN_IDENTITY signs it (default "-", ad hoc); `tauri build` then signs the whole app bundle (bundle.macOS.signingIdentity).
 set -eu
 cd "$(dirname "$0")"
 ARCHS=${ARCHS:-"arm64 x86_64"}

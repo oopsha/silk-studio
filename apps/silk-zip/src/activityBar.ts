@@ -1,5 +1,6 @@
 import { COLOR_THEMES } from "@silk-studio/workbench/platform/configuration/colorThemes.ts";
 import { CommandsRegistry } from "@silk-studio/workbench/platform/commands/commandRegistry.ts";
+import { detectWorkbenchPlatform } from "@silk-studio/ui/platform/fonts.ts";
 import { MenuId } from "@silk-studio/workbench/platform/actions/menuId.ts";
 import { MenuRegistry } from "@silk-studio/workbench/platform/actions/menuRegistry.ts";
 import { themeCheckKey } from "@silk-studio/workbench/platform/configuration/themeMenuChecks.ts";
@@ -37,6 +38,15 @@ if (!registrationState.__silkZipActivityMenuRegistered) {
     group: "2_configuration",
     order: 3,
   });
+
+  // Only the macOS build updates itself (the Windows build comes from the Store).
+  if (detectWorkbenchPlatform() === "mac") {
+    MenuRegistry.appendMenuItem(MenuId.GlobalActivity, {
+      command: { id: "update.check", title: "Check for Updates..." },
+      group: "4_updates",
+      order: 1,
+    });
+  }
 
   for (const [index, theme] of COLOR_THEMES.entries()) {
     const id = `silkZip.activity.theme.${theme.id}`;

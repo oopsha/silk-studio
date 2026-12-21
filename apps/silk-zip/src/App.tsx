@@ -893,8 +893,13 @@ function App() {
         setQuickMode(true);
         // On Windows the folder dialog opened with the process, before this page; elsewhere it opens now.
         const windows = detectWorkbenchPlatform() === "windows";
+        // The macOS folder dialog is a sheet of this window: in the small job window it would be cut off.
+        const sheet = detectWorkbenchPlatform() === "mac";
+        const jobWindow = getCurrentWindow();
+        if (sheet) { await jobWindow.setSize(new LogicalSize(960, 620)); await jobWindow.center(); }
         const picked: Exclude<ExtractTarget, string> | null = await (windows ? waitExtractFolder() : pickExtractFolder(paths[0], paths.length))
           .catch((reason) => { console.warn("[silkZip.launch] 폴더 선택 실패:", reason); return null; });
+        if (sheet && picked) { await jobWindow.setSize(new LogicalSize(460, 230)); await jobWindow.center(); }
         if (picked && windows) updateZipSettings({ extractNamedFolder: picked.named });
         if (!picked) { await exitApp(); return; }
         showLater();

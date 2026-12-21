@@ -17,6 +17,15 @@ import { KeybindingsRegistry } from "@silk-studio/workbench/platform/keybinding/
 import { hideCommandsFromPalette } from "@silk-studio/workbench/services/commands/commandCatalog.ts";
 import { CommandPaletteService } from "@silk-studio/workbench/services/commands/commandPaletteService.ts";
 import { LayoutService } from "@silk-studio/workbench/services/layout/layoutService.ts";
+import { applyWorkbenchFonts, detectWorkbenchPlatform } from "@silk-studio/ui/platform/fonts.ts";
+
+// The macOS title bar styles (traffic-light inset, drag area) hang on the `platform-mac` class. Only macOS gets it:
+// Windows keeps the look it has without a platform class.
+if (detectWorkbenchPlatform() === "mac") {
+  applyWorkbenchFonts();
+  // Registers "update.check" and the periodic background check (the plugins exist only in the macOS build).
+  void import("@silk-studio/workbench/workbench/contributions/updateActions.contribution.ts");
+}
 
 // Lets the shared navigation history enable the title bar back/forward buttons.
 configureEditorHost({

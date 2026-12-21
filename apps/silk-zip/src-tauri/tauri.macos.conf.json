@@ -22,7 +22,17 @@
       "minimumSystemVersion": "13.0",
       "files": {
         "PlugIns/SilkZipFinder.appex": "../macos-extension/build/SilkZipFinder.appex"
-      }
+      },
+      "signingIdentity": "-"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgxQTVCOTQzMjZGMzY4OEEKUldTS2FQTW1RN21sZ2ZydXltc01NdytyTmJQejdSUERJdllDMHFHWGpQaTFtOXBEUFE5T2x2Qm8K",
+      "endpoints": [
+        "https://github.com/oopsha/silk-studio/releases/download/zip-updater/latest.json"
+      ]
     }
   }
 }

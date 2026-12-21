@@ -86,6 +86,10 @@ fn ensure_title_bar_overlay(window: tauri::WebviewWindow, quick: tauri::State<'_
     configure_main_window(&window).map_err(|error| error.to_string())
 }
 
+/// The shared update flow calls this before it installs. Silk Zip has no background runtime to stop.
+#[tauri::command]
+fn update_prepare_install() {}
+
 #[tauri::command]
 fn file_sizes(paths: Vec<String>) -> Vec<(String, Option<u64>, bool)> {
     paths
@@ -205,6 +209,10 @@ pub fn run() {
     } else {
         builder
     };
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_controls::init())
@@ -248,6 +256,7 @@ pub fn run() {
             archive::reveal_in_folder,
             file_sizes,
             draft_scan,
+            update_prepare_install,
             ensure_title_bar_overlay,
             window_layout::window_layout_save,
             window_layout::window_layout_apply_and_show,

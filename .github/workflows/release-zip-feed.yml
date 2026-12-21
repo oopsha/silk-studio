@@ -1,0 +1,39 @@
+# Points the Silk Zip updater at a newly published macOS release.
+# The app reads the fixed address
+#   https://github.com/oopsha/silk-studio/releases/download/zip-updater/latest.json
+# (not ".../releases/latest/...", which belongs to Silk DB Studio), so this copies the latest.json of each
+# published zip-v* release to the "zip-updater" release.
+name: Silk Zip updater feed
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  feed:
+    if: startsWith(github.event.release.tag_name, 'zip-v')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Copy latest.json to the feed release
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir feed
+          if ! gh release view zip-updater --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create zip-updater --repo "$GITHUB_REPOSITORY" --title "Silk Zip updater feed" \
+              --notes "latest.json read by Silk Zip for macOS. Replaced automatically when a zip-v* release is published." \
+              --latest=false
+          fi
+          gh release upload zip-updater feed/latest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      # Silk DB Studio reads releases/latest, and GitHub marks the release published last as "latest".
+      # Hand that mark back to the newest DB Studio release.
+      - name: Keep Silk DB Studio as the latest release
+        run: |
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest=false
+          db_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 50 --json tagName --jq '[.[] | select(.tagName | test("^v[0-9]"))][0].tagName')
+          gh release edit "$db_tag" --repo "$GITHUB_REPOSITORY" --latest

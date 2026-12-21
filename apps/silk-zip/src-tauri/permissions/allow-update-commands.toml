@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-update-commands"
+description = "Allows the shared update flow to prepare an installation."
+commands.allow = ["update_prepare_install"]

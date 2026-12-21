@@ -1,0 +1,125 @@
+# Builds the macOS version of Silk Zip (arm64 + Intel) and drafts a GitHub Release for it.
+# Trigger: push a tag like zip-v1.1.4 (must match the version in apps/silk-zip/src-tauri/tauri.conf.json).
+# The Windows version is distributed through the Microsoft Store (store-msix.yml), not from here.
+#
+# Required secrets: TAURI_SIGNING_PRIVATE_KEY (+ TAURI_SIGNING_PRIVATE_KEY_PASSWORD if it has one).
+# The app is not notarized (no Apple certificate yet): the bundle is ad hoc signed by Tauri.
+#
+# After the draft is published, zip-updater-feed.yml copies its latest.json to the fixed feed release.
+# See docs/release.md ("Silk Zip for macOS").
+
+name: Silk Zip macOS release
+
+on:
+  push:
+    tags:
+      - "zip-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            archs: arm64
+            triplet: arm64-osx
+          # libarchive and the codec libraries are linked statically, so the Intel build needs Intel libraries.
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            archs: x86_64
+            triplet: x64-osx
+
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # Same vcpkg revision as archive-engine.yml. Only zlib-ng comes from vcpkg; the 7-Zip SDK is vendored.
+      - name: Prepare native libraries
+        run: |
+          brew install libarchive pkg-config
+          git clone https://github.com/microsoft/vcpkg.git .local/vcpkg
+          git -C .local/vcpkg checkout af2c387aa62cf2d0909cd50f4049f2bee1ab682b
+          .local/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          .local/vcpkg/vcpkg install "zlib-ng:${{ matrix.triplet }}" --disable-metrics
+          # libarchive.a pulls in these codecs. A directory holding only the static libraries keeps the
+          # linker from picking the Homebrew .dylib files, so the app depends on no Homebrew path.
+          mkdir -p "$RUNNER_TEMP/staticlibs"
+          for lib in zstd lz4 lzma b2; do
+            ln -s "$(brew --prefix)/lib/lib$lib.a" "$RUNNER_TEMP/staticlibs/lib$lib.a"
+          done
+          {
+            echo "VCPKG_ROOT=$PWD/.local/vcpkg"
+            echo "PKG_CONFIG_PATH=$(brew --prefix libarchive)/lib/pkgconfig"
+            echo "LIBRARY_PATH=$RUNNER_TEMP/staticlibs"
+          } >> "$GITHUB_ENV"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Runs on each architecture's own runner, so the Intel engine is exercised on Intel.
+      - name: Test the archive engine
+        run: cargo test -p silk-archive
+
+      - name: Build the Finder extension
+        run: ARCHS=${{ matrix.archs }} sh apps/silk-zip/macos-extension/build.sh
+
+      - name: Build and upload (Tauri)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # The default release profile strips debug info from the proc-macro dylibs, which the macOS linker
+          # then writes out in a form it cannot load again.
+          CARGO_PROFILE_RELEASE_STRIP: none
+        with:
+          projectPath: apps/silk-zip
+          tagName: ${{ github.ref_name }}
+          releaseName: Silk Zip ${{ github.ref_name }}
+          releaseBody: |
+            ## Silk Zip (macOS) ${{ github.ref_name }}
+
+            Not notarized yet: on the first start, right-click the app and choose Open.
+            In-app updates: Manage → **Check for Updates…**
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true
+          args: --target ${{ matrix.target }} --bundles app,dmg
+
+      # Fails the job when the bundle is not what is shipped: wrong architecture, a Homebrew path linked in,
+      # a broken signature, or a Finder extension that is missing or lost its sandbox.
+      - name: Check the built app
+        run: |
+          APP="target/${{ matrix.target }}/release/bundle/macos/Silk Zip.app"
+          EXE="$APP/Contents/MacOS/silk-zip"
+          EXT="$APP/Contents/PlugIns/SilkZipFinder.appex"
+          test "$(lipo -archs "$EXE")" = "${{ matrix.archs }}"
+          test "$(lipo -archs "$EXT")" = "${{ matrix.archs }}"
+          if otool -L "$EXE" | grep -i -E 'homebrew|/usr/local/(opt|lib)'; then
+            echo "The app links a Homebrew library"; exit 1
+          fi
+          codesign --verify --deep --strict "$APP"
+          codesign -d --entitlements - "$EXT" 2>&1 | grep -q "com.apple.security.app-sandbox"

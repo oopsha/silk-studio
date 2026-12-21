@@ -106,3 +106,22 @@ Build **each OS on that OS** so the bundled Temurin JRE matches (see [`bundled-r
 ## Company network / SSL
 
 If Node `fetch` to Adoptium fails (certificate revocation), stage JRE manually before `tauri build` (see productization / bundled-runtime notes). Updater feed uses GitHub HTTPS; corporate SSL inspection can also block update checks—use diagnostics toasts for failures.
+
+## Silk Zip for macOS
+
+Silk Zip for Windows is distributed through the Microsoft Store (`store-msix.yml`) and has no updater. The macOS
+build is a DMG on GitHub Releases and updates itself (Manage → **Check for Updates…**, plus a check 10 s after
+start and every 2 h).
+
+- **Release:** bump `version` in `apps/silk-zip/src-tauri/tauri.conf.json`, `Cargo.toml` and `package.json`, then push a tag
+  `zip-vX.Y.Z`. [`release-zip-mac.yml`](../.github/workflows/release-zip-mac.yml) builds arm64 and Intel (each with the Finder
+  extension from `apps/silk-zip/macos-extension`) and drafts the release with the DMGs, `.app.tar.gz`, `.sig` and `latest.json`.
+- **Publish the draft:** [`release-zip-feed.yml`](../.github/workflows/release-zip-feed.yml) then copies `latest.json` to the
+  fixed `zip-updater` release, which is the address the app reads, and hands the "Latest" mark back to the newest Silk DB Studio
+  release (its updater reads `releases/latest`). Publish the Silk Zip release only after both arch builds finished.
+- **Keys:** the updater uses the same `TAURI_SIGNING_PRIVATE_KEY` and public key as Silk DB Studio.
+- **Not notarized:** the bundle is ad hoc signed (`bundle.macOS.signingIdentity: "-"`), so users open it once with right-click → Open.
+  The Finder menu is a Finder Sync extension; the user may have to enable it in System Settings → Login Items & Extensions.
+- **Local build:** `pnpm --filter @silk-studio/zip tauri:build:mac` with `TAURI_SIGNING_PRIVATE_KEY` set. It needs Homebrew
+  `libarchive pkg-config`, vcpkg `zlib-ng` and `LIBRARY_PATH` pointing at a directory that holds only `libzstd.a liblz4.a liblzma.a libb2.a`
+  (see the "Prepare native libraries" step of the workflow), or the app links the Homebrew `.dylib` files.

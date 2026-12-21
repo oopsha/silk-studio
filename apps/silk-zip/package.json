@@ -10,7 +10,7 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "cargo build --release -p silk-zip-shell && tauri build",
-    "tauri:build:mac": "sh macos-extension/build.sh && tauri build --bundles app && sh macos-extension/sign-app.sh"
+    "tauri:build:mac": "sh macos-extension/build.sh && tauri build --bundles app"
   },
   "dependencies": {
     "@silk-studio/ui": "workspace:*",
