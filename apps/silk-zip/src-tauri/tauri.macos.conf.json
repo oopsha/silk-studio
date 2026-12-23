@@ -23,7 +23,20 @@
       "files": {
         "PlugIns/SilkZipFinder.appex": "../macos-extension/build/SilkZipFinder.appex",
         "Resources/ko.lproj/InfoPlist.strings": "macos/ko.lproj/InfoPlist.strings",
-        "Resources/en.lproj/InfoPlist.strings": "macos/en.lproj/InfoPlist.strings"
+        "Resources/en.lproj/InfoPlist.strings": "macos/en.lproj/InfoPlist.strings",
+        "Resources/zip.icns": "macos/doc-icons/zip.icns",
+        "Resources/7z.icns": "macos/doc-icons/7z.icns",
+        "Resources/rar.icns": "macos/doc-icons/rar.icns",
+        "Resources/tar.icns": "macos/doc-icons/tar.icns",
+        "Resources/tgz.icns": "macos/doc-icons/tgz.icns",
+        "Resources/gz.icns": "macos/doc-icons/gz.icns",
+        "Resources/bz2.icns": "macos/doc-icons/bz2.icns",
+        "Resources/xz.icns": "macos/doc-icons/xz.icns",
+        "Resources/lz.icns": "macos/doc-icons/lz.icns",
+        "Resources/lzma.icns": "macos/doc-icons/lzma.icns",
+        "Resources/lzh.icns": "macos/doc-icons/lzh.icns",
+        "Resources/zpaq.icns": "macos/doc-icons/zpaq.icns",
+        "Resources/iso.icns": "macos/doc-icons/iso.icns"
       },
       "signingIdentity": "-"
     },

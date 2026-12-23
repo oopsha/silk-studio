@@ -6,42 +6,149 @@
 <dict>
 	<!-- The localized names are in macos/<language>.lproj/InfoPlist.strings. -->
 	<key>LSHasLocalizedDisplayName</key><true/>
+	<!-- The icons are drawn by macos/doc-icons/make.swift. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
-			<key>CFBundleTypeName</key><string>Archive</string>
+			<key>CFBundleTypeName</key><string>ZIP archive</string>
+			<key>CFBundleTypeIconFile</key><string>zip.icns</string>
 			<key>CFBundleTypeRole</key><string>Editor</string>
 			<key>LSHandlerRank</key><string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>public.zip-archive</string>
-				<string>public.tar-archive</string>
-				<string>org.gnu.gnu-zip-archive</string>
-				<string>org.gnu.gnu-zip-tar-archive</string>
-				<string>public.bzip2-archive</string>
-				<string>org.tukaani.xz-archive</string>
-				<string>org.tukaani.tar-xz-archive</string>
-				<string>org.7-zip.7-zip-archive</string>
-				<string>public.iso-image</string>
-				<string>com.oopsha.silk-zip.zipx</string>
-				<string>com.oopsha.silk-zip.taz</string>
-				<string>com.oopsha.silk-zip.lzip</string>
-				<string>com.oopsha.silk-zip.lzma</string>
-				<string>com.oopsha.silk-zip.lzh</string>
-				<string>com.oopsha.silk-zip.zpaq</string>
-				<string>com.oopsha.silk-zip.rar</string>
-			</array>
+			<key>LSItemContentTypes</key><array><string>public.zip-archive</string><string>com.oopsha.silk-zip.zipx</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>7Z archive</string>
+			<key>CFBundleTypeIconFile</key><string>7z.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>org.7-zip.7-zip-archive</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>RAR archive</string>
+			<key>CFBundleTypeIconFile</key><string>rar.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>com.oopsha.silk-zip.rar</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>TAR archive</string>
+			<key>CFBundleTypeIconFile</key><string>tar.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>public.tar-archive</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>TGZ archive</string>
+			<key>CFBundleTypeIconFile</key><string>tgz.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>org.gnu.gnu-zip-tar-archive</string><string>com.oopsha.silk-zip.taz</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>GZ archive</string>
+			<key>CFBundleTypeIconFile</key><string>gz.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>org.gnu.gnu-zip-archive</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>BZ2 archive</string>
+			<key>CFBundleTypeIconFile</key><string>bz2.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>public.bzip2-archive</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>XZ archive</string>
+			<key>CFBundleTypeIconFile</key><string>xz.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>org.tukaani.xz-archive</string><string>org.tukaani.tar-xz-archive</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>LZ archive</string>
+			<key>CFBundleTypeIconFile</key><string>lz.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>com.oopsha.silk-zip.lzip</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>LZMA archive</string>
+			<key>CFBundleTypeIconFile</key><string>lzma.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>com.oopsha.silk-zip.lzma</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>LZH archive</string>
+			<key>CFBundleTypeIconFile</key><string>lzh.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>com.oopsha.silk-zip.lzh</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>ZPAQ archive</string>
+			<key>CFBundleTypeIconFile</key><string>zpaq.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>com.oopsha.silk-zip.zpaq</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>ISO archive</string>
+			<key>CFBundleTypeIconFile</key><string>iso.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>public.iso-image</string></array>
 		</dict>
 		<!-- By extension as well: another app may have named these types differently. -->
 		<dict>
-			<key>CFBundleTypeName</key><string>Archive</string>
+			<key>CFBundleTypeName</key><string>ZIP archive</string>
+			<key>CFBundleTypeIconFile</key><string>zip.icns</string>
 			<key>CFBundleTypeRole</key><string>Editor</string>
 			<key>LSHandlerRank</key><string>Alternate</string>
-			<key>CFBundleTypeExtensions</key>
-			<array>
-				<string>zipx</string><string>taz</string><string>lz</string><string>lzma</string>
-				<string>lzh</string><string>lha</string><string>zpaq</string><string>rar</string><string>rar5</string>
-			</array>
+			<key>CFBundleTypeExtensions</key><array><string>zipx</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>RAR archive</string>
+			<key>CFBundleTypeIconFile</key><string>rar.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>CFBundleTypeExtensions</key><array><string>rar</string><string>rar5</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>TGZ archive</string>
+			<key>CFBundleTypeIconFile</key><string>tgz.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>CFBundleTypeExtensions</key><array><string>taz</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>LZ archive</string>
+			<key>CFBundleTypeIconFile</key><string>lz.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>CFBundleTypeExtensions</key><array><string>lz</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>LZMA archive</string>
+			<key>CFBundleTypeIconFile</key><string>lzma.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>CFBundleTypeExtensions</key><array><string>lzma</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>LZH archive</string>
+			<key>CFBundleTypeIconFile</key><string>lzh.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>CFBundleTypeExtensions</key><array><string>lzh</string><string>lha</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>ZPAQ archive</string>
+			<key>CFBundleTypeIconFile</key><string>zpaq.icns</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>CFBundleTypeExtensions</key><array><string>zpaq</string></array>
 		</dict>
 	</array>
 	<!-- Types macOS does not know itself. "Imported" gives way to the declaration of the type's own app. -->
@@ -49,6 +156,7 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.zipx</string>
+			<key>UTTypeIconFile</key><string>zip.icns</string>
 			<key>UTTypeDescription</key><string>ZIPX archive</string>
 			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
 			<key>UTTypeTagSpecification</key>
@@ -56,6 +164,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.taz</string>
+			<key>UTTypeIconFile</key><string>tgz.icns</string>
 			<key>UTTypeDescription</key><string>TAZ archive</string>
 			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
 			<key>UTTypeTagSpecification</key>
@@ -63,6 +172,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.lzip</string>
+			<key>UTTypeIconFile</key><string>lz.icns</string>
 			<key>UTTypeDescription</key><string>LZ archive</string>
 			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
 			<key>UTTypeTagSpecification</key>
@@ -70,6 +180,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.lzma</string>
+			<key>UTTypeIconFile</key><string>lzma.icns</string>
 			<key>UTTypeDescription</key><string>LZMA archive</string>
 			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
 			<key>UTTypeTagSpecification</key>
@@ -77,6 +188,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.lzh</string>
+			<key>UTTypeIconFile</key><string>lzh.icns</string>
 			<key>UTTypeDescription</key><string>LZH archive</string>
 			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
 			<key>UTTypeTagSpecification</key>
@@ -84,6 +196,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.zpaq</string>
+			<key>UTTypeIconFile</key><string>zpaq.icns</string>
 			<key>UTTypeDescription</key><string>ZPAQ archive</string>
 			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
 			<key>UTTypeTagSpecification</key>
@@ -91,6 +204,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.rar</string>
+			<key>UTTypeIconFile</key><string>rar.icns</string>
 			<key>UTTypeDescription</key><string>RAR archive</string>
 			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
 			<key>UTTypeTagSpecification</key>
