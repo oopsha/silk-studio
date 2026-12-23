@@ -435,7 +435,13 @@
 
 .secondary-sidebar__composer-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.secondary-sidebar__composer-actions .secondary-sidebar__send-button {
+  flex: none;
+  margin-left: auto;
 }
 
 .secondary-sidebar__settings-button,

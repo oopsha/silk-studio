@@ -5,6 +5,7 @@ import type {
   AiAuditKind,
   AiAuditLogEntry,
   AiAuditStatus,
+  AiAuditTrace,
 } from "./aiAuditLogTypes";
 
 export const AI_AUDIT_LOG_STORAGE_KEY = "silk-workbench.ai.auditLog.v1";
@@ -22,6 +23,29 @@ const STATUSES = new Set<AiAuditStatus>(["success", "error", "cancelled"]);
 
 function asOptionalNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function asNames(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value
+    .filter((item): item is string => typeof item === "string")
+    .slice(0, 40)
+    .map((item) => item.slice(0, 120));
+}
+
+/** Only the known fields, each in a safe size. */
+export function normalizeTrace(record: { [key in keyof AiAuditTrace]?: unknown }): AiAuditTrace {
+  const trace: AiAuditTrace = {};
+  for (const key of ["requests", "retries", "guideMs"] as const) {
+    const value = asOptionalNumber(record[key]);
+    if (value !== undefined) trace[key] = Math.max(0, value);
+  }
+  for (const key of ["guideTopics", "tools"] as const) {
+    const value = asNames(record[key]);
+    if (value) trace[key] = value;
+  }
+  if (record.guideFailed === true) trace.guideFailed = true;
+  return trace;
 }
 
 function normalizeEntry(value: unknown): AiAuditLogEntry | null {
@@ -53,6 +77,7 @@ function normalizeEntry(value: unknown): AiAuditLogEntry | null {
     provider: record.provider as AiProviderId,
     model: record.model.slice(0, 128),
     status: record.status as AiAuditStatus,
+    ...normalizeTrace(record),
   };
 
   const inputTokens = asOptionalNumber(record.inputTokens);

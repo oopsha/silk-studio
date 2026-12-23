@@ -1499,13 +1499,19 @@ export const enMessages = {
       auditEmpty: "No AI calls recorded yet.",
       auditSummary: "{n} call(s) · total tokens in/out {tokens}",
       auditNote:
-        "Stores time, provider, model, and tokens locally. Prompts and API keys are never logged.",
+        "Stores time, provider, model, tokens, request and retry counts, the manual pages used, and tool names locally. Questions, answers, and API keys are never logged.",
       auditExport: "Export JSON",
       auditClear: "Clear log",
       auditClearConfirm: "Clear all AI audit log entries?",
       auditKindTest: "Test",
       auditKindChat: "Chat",
       auditTokensLine: "tokens in/out {tokens}",
+      auditRequests: "{n} request(s)",
+      auditRetries: "{n} retry(s)",
+      auditGuide: "Guide: {topics}",
+      auditGuideNone: "not needed",
+      auditGuideFailed: "could not choose",
+      auditTools: "Tools: {tools}",
       auditShowingLatest:
         "Showing latest {n}. Export JSON for the full ring buffer.",
       placeholderReady:

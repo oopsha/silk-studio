@@ -146,7 +146,7 @@ export function formatProviderErrorMessage(
 
   if (code === "unavailable") {
     if (provider === "gemini") {
-      return "Gemini is temporarily overloaded (high demand). Wait a moment and retry, or switch to another model such as gemini-3.5-flash-lite.";
+      return "Gemini is temporarily overloaded (high demand). Wait a moment and retry, or pick another model in Settings → AI.";
     }
     return "AI provider is temporarily unavailable. Wait a moment and retry, or try another model.";
   }

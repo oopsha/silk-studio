@@ -1489,13 +1489,19 @@ export const koMessages = {
       auditEmpty: "기록된 AI 호출이 없습니다.",
       auditSummary: "호출 {n}건 · 토큰 입/출 합계 {tokens}",
       auditNote:
-        "시간·제공자·모델·토큰만 로컬에 저장합니다. 프롬프트와 API 키는 기록하지 않습니다.",
+        "시간·제공자·모델·토큰과 요청·재시도 횟수, 참고한 가이드, 사용한 도구 이름만 로컬에 저장합니다. 질문·답변과 API 키는 기록하지 않습니다.",
       auditExport: "JSON 내보내기",
       auditClear: "로그 지우기",
       auditClearConfirm: "AI 호출 로그를 모두 지울까요?",
       auditKindTest: "테스트",
       auditKindChat: "채팅",
       auditTokensLine: "토큰 입/출 {tokens}",
+      auditRequests: "요청 {n}회",
+      auditRetries: "재시도 {n}회",
+      auditGuide: "가이드: {topics}",
+      auditGuideNone: "필요 없음",
+      auditGuideFailed: "고르기 실패",
+      auditTools: "도구: {tools}",
       auditShowingLatest:
         "최근 {n}건만 표시합니다. 전체 링 버퍼는 JSON으로 내보내세요.",
       placeholderReady:

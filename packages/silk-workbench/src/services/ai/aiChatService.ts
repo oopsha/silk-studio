@@ -4,7 +4,9 @@ import {
   type AiTokenUsage,
 } from "./aiProviderTypes";
 import { AiAuditLogService } from "./aiAuditLogService";
+import type { AiAuditTrace } from "./aiAuditLogTypes";
 import { buildAiSystemPrompt } from "./aiContextService";
+import { selectUsageGuide } from "./aiGuideSelection";
 import {
   completeConfiguredTurn,
   getAiReadyState,
@@ -14,10 +16,13 @@ import { ConfigurationService } from "../../platform/configuration/configuration
 import { I18nService } from "../../platform/i18n/i18nService";
 import type { AiChatSessionState, AiChatUiMessage } from "./aiChatTypes";
 import { AiToolHost } from "./aiToolHost";
-import type { AiWireMessage } from "./aiToolTypes";
+import type { AiToolCall, AiWireMessage } from "./aiToolTypes";
+import { SILK_USAGE_GUIDE_TOOL, guideToolWithout, matchTopicIds } from "./silkUsageGuide";
 
 const STORAGE_KEY = "silk-db-studio.aiChat.session.v1";
 const MAX_TOOL_ROUNDS = 6;
+const GUIDE_HEADING = `### App manual for this question
+These pages are current and take precedence over earlier answers in this chat. Base what you say about the app on them. If they do not answer the question, look up another topic with ${SILK_USAGE_GUIDE_TOOL.name} or say you do not know. Do not mention the manual.`;
 
 type AiChatListener = () => void;
 type FocusListener = () => void;
@@ -75,6 +80,13 @@ function mergeUsage(
   };
 }
 
+/** For the call log: arguments may name the user's objects, so only manual topics are kept. */
+function describeToolCall(call: AiToolCall): string {
+  return call.name === SILK_USAGE_GUIDE_TOOL.name
+    ? `${call.name}(${matchTopicIds(call.arguments).join(", ")})`
+    : call.name;
+}
+
 function formatToolStatus(names: string[]): string {
   const unique = [...new Set(names)];
   return `${I18nService.t("app.ai.usingTools")}: ${unique.join(", ")}`;
@@ -96,6 +108,21 @@ function resolveFailureContent(currentContent: string, fallback: string): string
     return fallback;
   }
   return currentContent;
+}
+
+/** A `SELECT * FROM table` block, with the sentence (not a list item or code) that introduces it. */
+const BARE_SELECT_BLOCK =
+  /(?:^|\n)(?:(?!```|\s*(?:[-*#|]\s|\d+\.))[^\n]+\n\s*)?```sql\s*SELECT\s+\*\s+FROM\s+[^\s;()]+\s*;?\s*```/gi;
+
+/**
+ * What an earlier message looks like to the model. Bare `SELECT *` suggestions are left out:
+ * the model copies them into answers that didn't ask for data, and they carry no information
+ * beyond the table name. Any other SQL stays, since a follow-up may refer to it.
+ */
+export function toHistoryContent(message: Pick<AiChatUiMessage, "role" | "content">): string {
+  if (message.role !== "assistant") return message.content;
+  const stripped = message.content.replace(BARE_SELECT_BLOCK, "").trim();
+  return stripped || message.content;
 }
 
 class AiChatServiceImpl {
@@ -206,7 +233,7 @@ class AiChatServiceImpl {
       return;
     }
 
-    await this.sendMessage(text);
+    await this.sendMessage(text, { skipGuide: true });
   }
 
   /** Asks the question behind the last answer again and replaces that answer. */
@@ -219,11 +246,11 @@ class AiChatServiceImpl {
 
   /**
    * With `replaceFromId`, the new message takes the place of that one and everything after it is
-   * dropped (edited question, regenerated answer).
+   * dropped (edited question, regenerated answer). `skipGuide` is for messages the app writes itself.
    */
   async sendMessage(
     text: string,
-    options: { replaceFromId?: string } = {},
+    options: { replaceFromId?: string; skipGuide?: boolean } = {},
   ): Promise<void> {
     const content = text.trim();
     if (!content || this.streaming) return;
@@ -267,6 +294,14 @@ class AiChatServiceImpl {
     const provider = ConfigurationService.getValue("ai.provider");
     const model = ConfigurationService.getValue("ai.model").trim();
     let usage: AiTokenUsage | undefined;
+    const trace: AiAuditTrace & { requests: number; retries: number; tools: string[] } = {
+      requests: 0,
+      retries: 0,
+      tools: [],
+    };
+    const onRetry = () => {
+      trace.retries += 1;
+    };
     let auditStatus: "success" | "error" | "cancelled" = "success";
     let errorCode: AiProviderError["code"] | undefined;
 
@@ -284,11 +319,13 @@ class AiChatServiceImpl {
             )
             .map((message) => ({
               role: message.role,
-              content: message.content,
+              content: toHistoryContent(message),
             })),
         ];
+        trace.requests += 1;
         for await (const chunk of streamConfiguredChat(history, {
           signal: controller.signal,
+          onRetry,
         })) {
           if (chunk.text) {
             this.patchAssistant(assistantMessage.id, (current) => ({
@@ -301,26 +338,62 @@ class AiChatServiceImpl {
           }
         }
       } else {
+        const history = this.messages
+          .filter(
+            (message) =>
+              message.id !== assistantMessage.id &&
+              message.content.trim().length > 0 &&
+              message.status !== "error",
+          )
+          .map((message) => ({
+            role: message.role as "user" | "assistant",
+            content: toHistoryContent(message),
+          }));
+        const wantsGuide =
+          !options.skipGuide &&
+          tools.some((tool) => tool.name === SILK_USAGE_GUIDE_TOOL.name);
+        const chooseGuide = async () => {
+          const chooseStartedAt = performance.now();
+          trace.requests += 1;
+          const chosen = await selectUsageGuide(history, controller.signal, onRetry);
+          trace.guideMs = Math.round(performance.now() - chooseStartedAt);
+          if (chosen.failed) trace.guideFailed = true;
+          else trace.guideTopics = chosen.topicIds;
+          return chosen;
+        };
+        const [systemPrompt, selection] = await Promise.all([
+          buildAiSystemPrompt(),
+          wantsGuide ? chooseGuide() : null,
+        ]);
+        usage = selection?.usage;
+        if (controller.signal.aborted) {
+          throw new AiProviderError("Request cancelled.", { code: "cancelled", provider });
+        }
         const wire: AiWireMessage[] = [
-          { role: "system", content: await buildAiSystemPrompt() },
-          ...this.messages
-            .filter(
-              (message) =>
-                message.id !== assistantMessage.id &&
-                message.content.trim().length > 0 &&
-                message.status !== "error",
-            )
-            .map((message) => ({
-              role: message.role as "user" | "assistant",
-              content: message.content,
-            })),
+          {
+            role: "system",
+            content: selection?.guide
+              ? `${systemPrompt}\n\n${GUIDE_HEADING}\n${selection.guide}`
+              : systemPrompt,
+          },
+          ...history,
         ];
+
+        const turnTools = selection?.guide
+          ? tools.map((tool) =>
+              tool.name === SILK_USAGE_GUIDE_TOOL.name
+                ? guideToolWithout(selection.topicIds)
+                : tool,
+            )
+          : tools;
 
         let finalText = "";
         for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+          trace.requests += 1;
           const turn = await completeConfiguredTurn(wire, {
             signal: controller.signal,
-            tools,
+            onRetry,
+            tools: turnTools,
           });
           usage = mergeUsage(usage, turn.usage);
 
@@ -338,6 +411,7 @@ class AiChatServiceImpl {
             });
 
             for (const call of turn.toolCalls) {
+              trace.tools.push(describeToolCall(call));
               if (controller.signal.aborted) {
                 throw new AiProviderError("Request cancelled.", {
                   code: "cancelled",
@@ -375,8 +449,10 @@ class AiChatServiceImpl {
 
         if (!finalText.trim()) {
           // Last resort: one more turn without tools if the model only called tools.
+          trace.requests += 1;
           const turn = await completeConfiguredTurn(wire, {
             signal: controller.signal,
+            onRetry,
           });
           usage = mergeUsage(usage, turn.usage);
           finalText = turn.text;
@@ -438,6 +514,7 @@ class AiChatServiceImpl {
         inputTokens: usage?.inputTokens,
         outputTokens: usage?.outputTokens,
         errorCode,
+        ...trace,
         durationMs: Math.round(performance.now() - startedAt),
       });
 

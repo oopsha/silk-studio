@@ -16,6 +16,13 @@ import { buildOpenPlsqlContextText } from "./aiPlsqlContextService";
 
 const MAX_SCHEMAS = 30;
 const MAX_OBJECTS_PER_GROUP = 40;
+const NAMED_GROUPS: ReadonlySet<string> = new Set([
+  "tables",
+  "views",
+  "procedures",
+  "functions",
+  "packages",
+]);
 
 function truncate(value: string, maxChars: number): string {
   const trimmed = value.trim();
@@ -75,14 +82,12 @@ function buildSchemaSummaryText(maxChars: number): string | null {
 
     for (const group of schema.groups) {
       if (group.objects.length === 0) continue;
-      const names = group.objects
-        .slice(0, MAX_OBJECTS_PER_GROUP)
-        .map((object) => object.name);
-      const more =
-        group.objects.length > MAX_OBJECTS_PER_GROUP
-          ? ` (+${group.objects.length - MAX_OBJECTS_PER_GROUP} more)`
-          : "";
-      lines.push(`  ${group.id}: ${names.join(", ")}${more}`);
+      // A cut-off list only costs tokens: the assistant searches by name or comment instead.
+      const names =
+        NAMED_GROUPS.has(group.id) && group.objects.length <= MAX_OBJECTS_PER_GROUP
+          ? group.objects.map((object) => object.name).join(", ")
+          : `${group.objects.length} (not listed; use search_objects)`;
+      lines.push(`  ${group.id}: ${names}`);
     }
   }
 

@@ -21,7 +21,7 @@ The color theme can also be switched from the same gear menu's **Themes** submen
 Open the **Connections** panel in the sidebar and click **New Connection** to open the connection form as an editor tab. Fields:
 
 - **Name** — a label for this profile, shown throughout the app.
-- **Driver** — **Oracle**, **SQL Server**, **MySQL**, **MariaDB**, or **PostgreSQL**.
+- **Driver** — **Oracle**, **SQL Server**, **MySQL**, **MariaDB**, **PostgreSQL**, or **SQLite**. SQLite takes a database file instead of a host and account; a new path creates the file when you connect.
 - **Host** / **Port**, plus a driver-specific field: **Database** (SQL Server/MySQL/MariaDB/PostgreSQL) or, for Oracle, **Database** with a **Service Name / SID** choice. Check **"Advanced: enter JDBC URL directly"** to type a raw JDBC URL instead of the structured fields.
 - **User** / **Password**, with a **"Save this password"** checkbox (checked by default). Uncheck it to use the password only for this session without storing it.
 - **Default Schema** (Oracle, PostgreSQL) — type a name, or connect once and click **Load schemas** to pick from the database's actual schema list.
@@ -42,10 +42,11 @@ A connection can use **at most one** tunnel type. Enabling one automatically dis
 ### Managing connections
 
 - **New Query with this Connection**: hover a connection row (or right-click it) for a dedicated new-query action — it opens a SQL tab in that connection's dialect and binds it to that specific profile, regardless of which connection is currently active. If the profile isn't connected yet, the tab opens immediately and the connection is started in the background.
-- **Edit**: click a saved connection to reopen the form pre-filled.
+- **Connect/disconnect**: double-click the connection. Its right-click menu also has **Reconnect**.
+- **Edit**: right-click the connection and choose **Edit** to reopen the form pre-filled.
 - **Duplicate** / **Delete**: available from the connection row's hover actions or right-click menu. Delete asks for confirmation.
 - **Export**: choose all connections or a selection, saved as a JSON file. Passwords are **never** included.
-- **Import**: pick a previously-exported JSON file; a review dialog flags name conflicts and lets you choose which profiles to bring in. Imported profiles are always created fresh (never overwrite an existing one) and start with **no saved password** — enter it once after importing.
+- **Import**: choose the source first — a **Silk DB Studio** backup (an exported JSON file), **DBeaver** (`data-sources.json`), or a **DataGrip / JetBrains** project folder. A review dialog then flags name and connection conflicts and lets you choose which profiles to bring in. Imported profiles are always created fresh, with **no saved password**. For DBeaver and DataGrip, check SSH/SSL and driver-specific options afterwards.
 
 (App **settings**, as opposed to connection profiles, have their own separate export/import — see [Settings overview](#settings-overview).)
 
@@ -65,7 +66,7 @@ You can keep **any number of connections open at once**. Each SQL editor tab has
 
 With **autocommit off** (Settings → Database), a connection's writes stay uncommitted until you say so. Once a connection has an uncommitted write, a status-bar pill appears on any tab bound to it, with inline **Commit** and **Rollback** buttons (the same actions are also on the Run menu, and reachable from the Command Palette). Rollback asks for confirmation first; Commit doesn't.
 
-Because this pending-transaction state belongs to the *connection*, not the tab, it's shared: every tab bound to that connection sees the same pill, and committing or rolling back from any one of them applies to all of them and refreshes their open result tabs. Disconnecting or closing the app with uncommitted writes doesn't prompt you first — the transaction's fate then follows your database's own session-close behavior, not Silk's.
+Because this pending-transaction state belongs to the *connection*, not the tab, it's shared: every tab bound to that connection sees the same pill, and committing or rolling back from any one of them applies to all of them and refreshes their open result tabs. Disconnecting, reconnecting, or closing the app with uncommitted writes asks you first; if you continue, those changes are rolled back.
 
 ## Exploring your database
 
@@ -85,7 +86,30 @@ The Explorer tree shows, per connection: (SQL Server only) databases, then schem
 
 **DDL viewer** (procedures, functions, packages, triggers) shows Declaration / Arguments / Dependencies side sections (packages split further into Spec and Body, since each can be edited independently). The Declaration/Spec/Body sections become editable buffers wherever the driver supports it.
 
-**Saving and compiling** a PL/SQL object: press **Ctrl+S**. Rather than writing a file, this opens a confirmation dialog showing the generated SQL, a diff against what's currently in the database, and any warnings — nothing is applied until you confirm. **Ctrl+Shift+F9** compiles the object explicitly. Compile errors are reported inline and as markers in the editor so you can jump straight to the offending line; on Oracle, compiling also runs a diagnostics pass that surfaces warnings the database wouldn't otherwise report at save time.
+**Saving and compiling** a PL/SQL object: press **Ctrl+S**. Rather than writing a file, this opens a confirmation dialog showing the generated SQL, a diff against what's currently in the database, and any warnings — nothing is applied until you confirm. **Ctrl+Shift+F9** saves and compiles immediately, **without asking**. Compile errors are reported inline and as markers in the editor so you can jump straight to the offending line; on Oracle, compiling also runs a diagnostics pass that surfaces warnings the database wouldn't otherwise report at save time.
+
+**Snapshots**: the source is kept on this computer on every save and compile, and whenever you take a snapshot yourself (the latest 20 per object). Compare or restore them from the object's history or the Explorer's **Timeline**.
+
+**Invalid objects (Oracle)**: in the Explorer's invalid objects folder, right-click an object to recompile it, or the folder to recompile all.
+
+### Creating and duplicating objects
+
+Right-click an object folder, or an object of the same kind, for the new table, view, procedure, function, and package (Oracle) actions, and for duplicating. A table's menu also has new index and new trigger, which open a tab with a SQL template. Nothing is created until you save or run it. SQLite has no procedures or functions.
+
+### Changing a table's structure
+
+Edit the table name, comment, and columns under **Properties** in the Object Editor, then save: the changes, SQL, and warnings are shown, and nothing runs until you confirm. Use SQL for indexes, foreign keys, and constraints. SQLite only supports adding, dropping, and renaming columns.
+
+### Importing data from a file
+
+Right-click a table and choose the import action, or use the import button above its data grid (`.xls`, `.xlsx`, `.csv`, `.tsv`).
+
+1. Choose the sheet and header rows (0 for no header), and match file columns to table columns.
+2. Decide whether empty cells become NULL, an empty string, or a fixed value.
+3. NOT NULL, number, and length problems are reported with the first failing file row.
+4. Importing writes straight to the database. Cancelling while it runs undoes this import. With autocommit off, commit afterwards.
+
+The option to clear the table first **deletes all existing rows**; you are asked to confirm.
 
 ## Writing and running SQL
 
@@ -105,6 +129,12 @@ The **Command Palette** (`Ctrl+Shift+P`) lists every command with its current sh
 While a statement is running, a **Cancel Query** action appears (Run menu, or Command Palette); it asks the database driver to cancel the in-flight statement rather than closing the connection. If it was part of a manual transaction, the transaction itself stays open afterward — you still commit or roll back explicitly. After a run finishes, the result panel shows the row count; how long it took is recorded in **Query History** (see below) rather than shown live in the result panel.
 
 **Explain** runs the statement's query-plan output instead of its rows, into the same result panel as a normal run. It works for whatever single statement is in the editor (not only `SELECT`) and uses each dialect's own mechanism under the hood (Oracle's `DBMS_XPLAN`, SQL Server's `SHOWPLAN`, MySQL/PostgreSQL's `EXPLAIN`) — the exact plan format you see follows whatever that database returns.
+
+Text printed by your SQL (`DBMS_OUTPUT`, `PRINT`, `RAISE NOTICE`) appears under **Output** in the result panel. The editor also has **Format SQL** (`Shift+Alt+F`) and **Go to Definition** (`F4`). On macOS, use `⌘` in place of `Ctrl`.
+
+### Query parameters
+
+When SQL contains `?`, `:name`, or MyBatis `#{name}`/`${name}`, running it asks for the values. Empty means an empty string; choose **NULL** for SQL NULL. The MyBatis tags `if`, `choose/when/otherwise`, `where`, `trim`, `set`, and `bind` are supported; `foreach` and `include` are not. Each kind can be turned off in Settings → Database.
 
 ### SQL IntelliSense
 
@@ -150,12 +180,15 @@ The Activity Bar's **Query History** icon lists every statement you've run, newe
 A `SELECT` from a single table becomes editable in its result grid once you run it, provided the table has a primary key that's included in the selected columns (results from a view, a join, or a table with no primary key stay read-only, and read-only mode always overrides this).
 
 - **Edit a cell** by clicking into it. On an existing row the primary-key column(s) can't be edited (changing a key on a saved row wouldn't do anything useful); on a newly added or duplicated row they're editable so you can fill in a new key.
-- **Add Row** inserts a blank editable row; **Duplicate Row** copies the one selected row and blanks its primary key for you to fill in.
+- When edits to a result can't be saved, a **Save blocked** badge appears (views, joins, a primary key that is missing or not in the SELECT list, read-only mode, and so on). Hover over it to see the exact reason.
+- **Add Row** inserts a blank editable row; **Duplicate Row** copies the one selected row **including its primary key**, so change the key before saving. Neither is available for large results in scroll mode.
 - Deleting a row marks it for deletion rather than removing it immediately — a badge tracks how many rows are pending changes.
 - **Save** becomes active once there are pending edits. It opens a preview of the exact `UPDATE`/`INSERT`/`DELETE` statements it will run, with row/cell counts, for you to confirm before anything is written.
-- The toolbar's context menu offers **Copy Selection**, **Copy Selected Rows**, **Copy All (Filtered)**, and **Export CSV (Filtered)**.
+- The right-click menu copies cells, selected rows, or all rows (up to 100,000) and sets NULL or empty values; the export button saves **CSV** or **Excel** with the current filter, sort, and visible columns, including rows not loaded yet.
+- Cells copied from Excel can be pasted into the grid. Rows past the end become new rows, and empty cells become NULL.
+- Results larger than the row limit load more as you **scroll** or are split into **pages**, depending on the setting. You can also count all rows.
 - Column headers support sorting and, when enabled in Query Result settings, per-column filters with an Apply/Reset floating filter row.
-- **Save column layout** remembers the current column widths, order, sort, and filter state for that tab.
+- The column header menu hides columns or freezes them up to a point. Saving the column layout remembers width, order, hidden, and frozen columns; resetting it brings back the original, hidden columns included.
 
 ## AI Chat
 
@@ -173,25 +206,27 @@ Your key is stored the same way connection passwords are, never in plain setting
 ### Using it
 
 - Open the panel with **Ctrl+Shift+A**, or from the sidebar.
+- Click the model name below the input box to switch models without opening Settings (not available for the Custom provider).
 - Hover over a message to see its time and icons: **Edit** and **Copy** for your questions, **Copy** for answers, and **Regenerate** for the last answer. Sending an edited question removes the conversation after it.
 - Drag a connection, database, schema, object, or search result onto the chat panel to put it in the input, for example `[table: connection name / HR.EMPLOYEES]`. Type your question after it and the assistant looks up exactly that item.
 - There is a single ongoing conversation; **New AI Chat** clears it (no undo). History persists across restarts.
 - What the assistant sees is controlled by four toggles in Settings → AI: **Include schema context** (a summary of what you've browsed in the Explorer), **Include editor selection** (the active tab's selected text, or the whole buffer if nothing's selected), **Include query history**, and **Include open PL/SQL dependencies** (source/dependencies/columns for any PL/SQL object tab you have open). If a connection has just failed, its error message (which can contain the server address) is sent too, so you can ask what went wrong.
-- The assistant can find objects by part of their name or comment, look up object source, DDL, dependencies, columns, and table structure (constraints, indexes, foreign keys, triggers), and open an object's editor tab for you — but it **cannot run queries or write to the database on its own**. When it proposes SQL, it appears as a code block with **Review**, **Copy**, and (if you've turned on **Allow SQL Execution** in Settings → AI) an **Execute…** button that opens a confirmation dialog before anything actually runs.
+- The assistant can find objects by part of their name or comment, look up object source, DDL, dependencies, columns, and table structure (constraints, indexes, foreign keys, triggers), and open an object's editor tab or the Settings page for you — but it **cannot run queries or write to the database on its own**. When it proposes SQL, it appears as a code block with **Review**, **Copy**, and (if you've turned on **Allow SQL Execution** in Settings → AI) an **Execute…** button that opens a confirmation dialog before anything actually runs.
 
 ### AI Call Log
 
-**Help → AI Call Log** shows a running list of every request made to your AI provider — timestamp, provider/model, success or error, token counts, an estimated cost, and how long it took. It **never stores prompts, responses, or your API key** — metadata only — so it's meant for keeping an eye on usage/cost and catching failures, not for reviewing exactly what was said. **Export** saves it as a JSON file; **Clear** (with confirmation) empties the log only — it doesn't touch your chat history.
+**Help → AI Call Log** shows a running list of every request made to your AI provider — timestamp, provider/model, success or error, token counts, how long it took, how many requests and retries it needed, and which guide pages and tools the assistant used. It **never stores prompts, responses, or your API key** — metadata only — so it's meant for keeping an eye on usage/cost and catching failures, not for reviewing exactly what was said. **Export** saves it as a JSON file; **Clear** (with confirmation) empties the log only — it doesn't touch your chat history.
 
 ## Settings overview
 
 Open Settings with **Ctrl+,**:
 
 - **Appearance** — language, color theme.
-- **Editor** — font size, tab size, line numbers, minimap, sticky scroll, word wrap.
+- **Editor** — font, ligatures, font size, tab size, line numbers, minimap, sticky scroll, word wrap, automatic find in selection.
 - **Database** — query timeout, autocommit, **read-only mode**, Explorer preload behavior, and bind-parameter placeholder style. Read-only mode is a single switch covering every connection at once: it blocks any write statement (`INSERT`/`UPDATE`/`DELETE`/DDL/etc., checked at the moment you try to run it, not just when saving), Explorer's Rename/Drop actions, saving query-result grid edits, PL/SQL save/compile, and AI-proposed SQL execution — `SELECT`/read-only statements and Explain still work normally.
-- **Query Result** — max rows, row height, column filters, and related grid behavior.
+- **Query Result** — max rows, how large results are shown, column filters, row height, font size, NULL text.
 - **AI** — provider, model, API key, and the context/execution toggles above.
+- **Experimental** — features you can try before release. Currently: SQLite column comments.
 
 App **settings** (as a whole) can be exported/imported as a JSON file from here as well — this is separate from, and doesn't include, connection profiles.
 

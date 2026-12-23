@@ -21,12 +21,21 @@ type AiModelSelectProps = {
   provider: AiProviderId;
   value: string;
   onChange: (model: string) => void;
+  /** Small borderless trigger for the chat composer; its menu lines up with the trigger's left edge. */
+  compact?: boolean;
+  disabled?: boolean;
 };
 
 const MENU_WIDTH = 250;
 const GAP = 4;
 
-function AiModelSelect({ provider, value, onChange }: AiModelSelectProps) {
+function AiModelSelect({
+  provider,
+  value,
+  onChange,
+  compact = false,
+  disabled = false,
+}: AiModelSelectProps) {
   const { t } = useI18n();
   const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -51,8 +60,13 @@ function AiModelSelect({ provider, value, onChange }: AiModelSelectProps) {
   function open(): void {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const left = Math.max(GAP, rect.right - MENU_WIDTH);
-    // The menu sits at the right edge of the settings page, so the submenu normally opens leftwards.
+    const left = Math.max(
+      GAP,
+      compact
+        ? Math.min(rect.left, window.innerWidth - MENU_WIDTH - GAP)
+        : rect.right - MENU_WIDTH,
+    );
+    // The menu sits near the right edge of the window, so the submenu normally opens leftwards.
     setMoreOnRight(left < MENU_WIDTH + GAP);
     const openUp =
       rect.bottom + 200 > window.innerHeight && rect.top > window.innerHeight / 2;
@@ -97,7 +111,7 @@ function AiModelSelect({ provider, value, onChange }: AiModelSelectProps) {
     };
   }, [close, isOpen]);
 
-  useEffect(() => close(), [close, provider]);
+  useEffect(() => close(), [close, provider, disabled]);
 
   function openMoreWithKeyboard(): void {
     setMoreOpen(true);
@@ -181,7 +195,11 @@ function AiModelSelect({ provider, value, onChange }: AiModelSelectProps) {
       <button
         ref={triggerRef}
         type="button"
-        className="settings-control ai-model-select"
+        className={
+          compact ? "ai-model-select ai-model-select--compact" : "settings-control ai-model-select"
+        }
+        title={compact ? t("settings.ai.model") : undefined}
+        disabled={disabled}
         aria-label={t("settings.ai.model")}
         aria-haspopup="menu"
         aria-expanded={isOpen}

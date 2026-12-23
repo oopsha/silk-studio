@@ -1,7 +1,10 @@
 import type { MetadataObjectKind } from "@silk-studio/db-protocol";
 import { configureAiToolHost } from "@silk-studio/workbench/services/ai/aiToolHost.ts";
 import { AI_DB_TOOL_DEFINITIONS } from "@silk-studio/workbench/services/ai/aiToolDefinitions.ts";
+import { SettingsService } from "@silk-studio/workbench/services/settings/settingsService.ts";
+import { SETTINGS_CATEGORY_ORDER } from "@silk-studio/workbench/services/settings/settingsConstants.ts";
 import {
+  OPEN_SETTINGS_TOOL,
   SILK_USAGE_GUIDE_TOOL,
   getSilkUsageGuideText,
 } from "@silk-studio/workbench/services/ai/silkUsageGuide.ts";
@@ -15,6 +18,7 @@ import {
   bridgeListReferences,
   bridgeListTriggers,
 } from "../connection/connectionBridge";
+import { searchObjectsForAi } from "./aiObjectSearch";
 import { bridgeListObjectDependencies } from "../connection/connectionDependenciesBridge";
 import { bridgeFetchObjectDdl } from "../connection/connectionDdlBridge";
 import { ConnectionService } from "../connection/connectionService";
@@ -25,9 +29,7 @@ const MAX_RESULT_CHARS = 14_000;
 const MAX_SOURCE_CHARS = 10_000;
 const MAX_COLUMNS = 80;
 const MAX_STRUCTURE_ITEMS = 40;
-const MAX_SEARCH_RESULTS = 60;
-/** The agent stops at this many rows per search (`DbDialect.FIND_OBJECTS_MAX_ROWS`). */
-const AGENT_SEARCH_ROW_CAP = 200;
+const MAX_SEARCH_TERMS = 4;
 
 const SEARCHABLE_KINDS: readonly MetadataObjectKind[] = [
   "table",
@@ -129,6 +131,16 @@ function requireString(
 function resolveCatalogNameFromArgs(args: Record<string, unknown>): string | undefined {
   const catalogName = typeof args.catalogName === "string" ? args.catalogName.trim() : "";
   return catalogName || undefined;
+}
+
+function resolveSearchTerms(value: unknown): string[] {
+  const terms = (Array.isArray(value) ? value : [value])
+    .filter((term): term is string => typeof term === "string")
+    .map((term) => term.trim());
+  if (terms.length === 0 || terms.some((term) => term.length < 2)) {
+    throw new Error("terms must be a list of texts of at least 2 characters each.");
+  }
+  return [...new Set(terms)].slice(0, MAX_SEARCH_TERMS);
 }
 
 /** Unknown kinds are an error, not ignored: dropping them would silently widen the search. */
@@ -337,10 +349,7 @@ async function executeTool(
         );
       }
       case "search_objects": {
-        const text = requireString(args, "text");
-        if (text.length < 2) {
-          throw new Error("text must be at least 2 characters.");
-        }
+        const terms = resolveSearchTerms(args.terms);
         const kinds = resolveSearchKinds(args.kinds);
         const connected = ConnectionService.getConnectedProfiles();
         const onlyId =
@@ -353,50 +362,8 @@ async function executeTool(
         if (profiles.length === 0) {
           throw new Error("Connect a database profile before using DB tools.");
         }
-        const incompleteConnections: string[] = [];
-        const found = await Promise.all(
-          profiles.map(async (profile) => {
-            try {
-              const result = await bridgeFindObjectsByName(profile.id, text, {
-                contains: true,
-                kinds,
-                includeSystemObjects: profile.showSystemObjects,
-              });
-              if (result.partial || result.objects.length >= AGENT_SEARCH_ROW_CAP) {
-                incompleteConnections.push(profile.name);
-              }
-              return result.objects.map((object) => ({
-                connectionName: profile.name,
-                ...object,
-                commentSnippet: object.commentSnippet
-                  ? truncate(object.commentSnippet, 120)
-                  : undefined,
-              }));
-            } catch {
-              incompleteConnections.push(profile.name);
-              return [];
-            }
-          }),
-        );
-        // Name matches first, closest (shortest) name on top; comment-only matches after them.
-        const needle = text.toLowerCase();
-        const rank = (name: string) =>
-          name.toLowerCase().includes(needle) ? name.length : Number.MAX_SAFE_INTEGER;
-        const matches = found
-          .flat()
-          .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
         return truncate(
-          JSON.stringify({
-            text,
-            omitted: Math.max(0, matches.length - MAX_SEARCH_RESULTS),
-            ...(incompleteConnections.length > 0
-              ? {
-                  incompleteConnections,
-                  note: "The search failed, timed out or hit its row limit on incompleteConnections, so objects there may be missing. Do not say an object does not exist; suggest a longer text or fewer kinds.",
-                }
-              : {}),
-            matches: matches.slice(0, MAX_SEARCH_RESULTS),
-          }),
+          JSON.stringify(await searchObjectsForAi(profiles, terms, kinds, signal)),
           MAX_RESULT_CHARS,
         );
       }
@@ -460,10 +427,19 @@ async function executeTool(
           note: "Properties tab opened. No query was run — the Data tab (if any) is still empty until the user opens it or you propose a SELECT.",
         });
       }
+      case "open_settings": {
+        const section = requireString(args, "section");
+        if (!SETTINGS_CATEGORY_ORDER.includes(section)) {
+          throw new Error(`section must be one of ${SETTINGS_CATEGORY_ORDER.join("|")}`);
+        }
+        SettingsService.openSettings(section);
+        return JSON.stringify({ opened: true, section });
+      }
       case "get_silk_usage_guide": {
-        const topic =
-          typeof args.topic === "string" ? args.topic.trim() : undefined;
-        return getSilkUsageGuideText(topic);
+        const topics = Array.isArray(args.topics) ? args.topics : [args.topics];
+        return getSilkUsageGuideText(
+          topics.filter((topic): topic is string => typeof topic === "string"),
+        );
       }
       default:
         return JSON.stringify({ error: `Unknown tool: ${name}` });
@@ -483,7 +459,7 @@ export function configureDbStudioAiToolHost(): void {
       const dbTools = profileId ? AI_DB_TOOL_DEFINITIONS : [];
       // Usage-guide lookup has no connection dependency — offer it even with nothing connected,
       // since "how do I create a connection" is exactly the question a brand-new user would ask.
-      return [...dbTools, SILK_USAGE_GUIDE_TOOL];
+      return [...dbTools, SILK_USAGE_GUIDE_TOOL, OPEN_SETTINGS_TOOL];
     },
     executeTool,
   });

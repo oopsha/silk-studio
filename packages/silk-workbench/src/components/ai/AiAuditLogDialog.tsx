@@ -33,6 +33,25 @@ function formatTotalTokenPair(entries: readonly AiAuditLogEntry[]): string {
   return `${input} / ${output}`;
 }
 
+function formatTrace(entry: AiAuditLogEntry, t: ReturnType<typeof useI18n>["t"]): string[] {
+  const counts = [
+    entry.requests ? t("app.ai.auditRequests").replace("{n}", String(entry.requests)) : "",
+    entry.retries ? t("app.ai.auditRetries").replace("{n}", String(entry.retries)) : "",
+  ].filter(Boolean);
+  const guide = entry.guideFailed
+    ? t("app.ai.auditGuideFailed")
+    : entry.guideTopics && (entry.guideTopics.join(", ") || t("app.ai.auditGuideNone"));
+  return [
+    counts.join(" · "),
+    guide
+      ? `${t("app.ai.auditGuide").replace("{topics}", guide)}${entry.guideMs === undefined ? "" : ` · ${entry.guideMs}ms`}`
+      : "",
+    entry.tools?.length
+      ? t("app.ai.auditTools").replace("{tools}", entry.tools.join(" → "))
+      : "",
+  ].filter(Boolean);
+}
+
 function AiAuditLogDialog() {
   const { t } = useI18n();
   const [open, setOpen] = useState(() => AiAuditLogDialogService.isOpen());
@@ -155,6 +174,11 @@ function AiAuditLogDialog() {
                       : ""}
                     {entry.errorCode ? ` · ${entry.errorCode}` : ""}
                   </div>
+                  {formatTrace(entry, t).map((line) => (
+                    <div key={line} className="ai-audit-log-dialog__item-detail">
+                      {line}
+                    </div>
+                  ))}
                 </li>
               ))}
             </ul>

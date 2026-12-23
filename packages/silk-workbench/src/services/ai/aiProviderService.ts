@@ -112,13 +112,59 @@ export async function createConfiguredChatRequest(
   };
 }
 
+/** Waits before asking an overloaded provider again; it usually recovers within seconds. */
+const RETRY_DELAYS_MS = [1_000, 3_000];
+
+function waitForRetry(ms: number, provider: AiProviderId, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(new AiProviderError("Request cancelled.", { code: "cancelled", provider }));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+/** True after the wait when the request should be sent again; only overload is worth repeating. */
+async function shouldRetry(
+  error: unknown,
+  attempt: number,
+  provider: AiProviderId,
+  options?: { signal?: AbortSignal; onRetry?: () => void },
+): Promise<boolean> {
+  const overloaded = error instanceof AiProviderError && error.code === "unavailable";
+  if (!overloaded || attempt >= RETRY_DELAYS_MS.length) return false;
+  await waitForRetry(RETRY_DELAYS_MS[attempt], provider, options?.signal);
+  options?.onRetry?.();
+  return true;
+}
+
 export async function* streamConfiguredChat(
   messages: AiChatMessage[],
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; onRetry?: () => void },
 ): AsyncGenerator<AiChatChunk, void, undefined> {
   const request = await createConfiguredChatRequest(messages, options);
   const client = getAiProviderClient(request.provider);
-  yield* client.chat(request);
+  for (let attempt = 0; ; attempt += 1) {
+    let started = false;
+    try {
+      for await (const chunk of client.chat(request)) {
+        started = true;
+        yield chunk;
+      }
+      return;
+    } catch (error) {
+      // Text already shown would appear twice.
+      if (started || !(await shouldRetry(error, attempt, request.provider, options))) {
+        throw error;
+      }
+    }
+  }
 }
 
 export async function completeConfiguredTurn(
@@ -126,6 +172,7 @@ export async function completeConfiguredTurn(
   options?: {
     signal?: AbortSignal;
     tools?: AiToolDefinition[];
+    onRetry?: () => void;
   },
 ): Promise<AiChatTurnResult> {
   const base = await createConfiguredChatRequest(
@@ -142,7 +189,13 @@ export async function completeConfiguredTurn(
     messages,
     tools: options?.tools,
   };
-  return getAiProviderClient(request.provider).completeTurn(request);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await getAiProviderClient(request.provider).completeTurn(request);
+    } catch (error) {
+      if (!(await shouldRetry(error, attempt, request.provider, options))) throw error;
+    }
+  }
 }
 
 export async function testConfiguredConnection(options?: {

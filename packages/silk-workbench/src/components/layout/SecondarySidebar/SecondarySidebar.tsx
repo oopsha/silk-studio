@@ -7,12 +7,14 @@ import {
 } from "react";
 import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
 import { CommandService } from "../../../platform/commands/commandService";
+import { ConfigurationService } from "../../../platform/configuration/configurationService";
 import { useConfiguration } from "../../../platform/configuration/useConfiguration";
 import { useI18n } from "../../../platform/i18n/useI18n";
 import { AI_PROVIDER_LABELS } from "../../../services/settings/aiSettingsConstants";
 import { AiChatService } from "../../../services/ai/aiChatService";
 import { useAiChat } from "../../../services/ai/useAiChat";
 import { useAiReadyState } from "../../../services/ai/useAiReadyState";
+import AiModelSelect from "../../settings/AiModelSelect";
 import { AiChatMarkdown } from "./AiChatMarkdown";
 import { AiChatMessageActions } from "./AiChatMessageActions";
 import { SILK_CHAT_DROP_ATTR } from "./chatDropTarget";
@@ -146,7 +148,9 @@ function SecondarySidebar() {
 
       <div className="secondary-sidebar__meta">
         {ready.ready
-          ? `${AI_PROVIDER_LABELS[provider]} · ${model}`
+          ? provider === "custom"
+            ? `${AI_PROVIDER_LABELS[provider]} · ${model}`
+            : AI_PROVIDER_LABELS[provider]
           : ready.message}
       </div>
 
@@ -271,6 +275,19 @@ function SecondarySidebar() {
           onKeyDown={handleKeyDown}
         />
         <div className="secondary-sidebar__composer-actions">
+          {ready.ready && provider !== "custom" ? (
+            // Locked while answering: each tool round reads the current model.
+            <AiModelSelect
+              compact
+              provider={provider}
+              value={model}
+              disabled={chat.streaming}
+              onChange={(next) => {
+                ConfigurationService.updateValue("ai.model", next);
+                requestAnimationFrame(() => inputRef.current?.focus());
+              }}
+            />
+          ) : null}
           {chat.streaming ? (
             <button
               type="button"

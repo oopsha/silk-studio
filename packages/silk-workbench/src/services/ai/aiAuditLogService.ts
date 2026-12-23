@@ -1,5 +1,5 @@
 import { estimateAiCostUsd } from "./aiAuditLogPricing";
-import { loadAiAuditLog, saveAiAuditLog, syncAiAuditLog } from "./aiAuditLogStorage";
+import { loadAiAuditLog, normalizeTrace, saveAiAuditLog, syncAiAuditLog } from "./aiAuditLogStorage";
 import type {
   AiAuditLogEntry,
   AiAuditLogRecordInput,
@@ -44,6 +44,7 @@ class AiAuditLogServiceImpl {
       provider: input.provider,
       model: input.model.trim().slice(0, 128) || "(unknown)",
       status: input.status,
+      ...normalizeTrace(input),
     };
 
     if (typeof input.inputTokens === "number") {

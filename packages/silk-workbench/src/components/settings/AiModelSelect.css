@@ -8,6 +8,26 @@
   cursor: pointer;
 }
 
+.ai-model-select--compact {
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--color-description);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+}
+
+.ai-model-select--compact:hover:not(:disabled),
+.ai-model-select--compact[aria-expanded="true"] {
+  color: var(--color-foreground);
+  background-color: var(--color-list-hover);
+}
+
+.ai-model-select--compact:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .ai-model-select svg,
 .ai-model-select__item svg {
   flex: none;

@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const { bridge, profiles, host } = vi.hoisted(() => ({
+const { bridge, profiles, host, tree, openSettings } = vi.hoisted(() => ({
   bridge: {
     bridgeFindObjectsByName: vi.fn(),
     bridgeGetTableComment: vi.fn(),
@@ -15,10 +15,15 @@ const { bridge, profiles, host } = vi.hoisted(() => ({
     { id: "p1", name: "Sales" },
     { id: "p2", name: "HR" },
   ],
+  openSettings: vi.fn(),
+  tree: {} as Record<string, unknown>,
   host: {} as { executeTool: (name: string, args: string) => Promise<string> },
 }));
 vi.mock("@silk-studio/workbench/services/ai/aiToolHost.ts", () => ({
   configureAiToolHost: (value: typeof host) => Object.assign(host, value),
+}));
+vi.mock("@silk-studio/workbench/services/settings/settingsService.ts", () => ({
+  SettingsService: { openSettings },
 }));
 vi.mock("../connection/connectionBridge", () => bridge);
 vi.mock("../connection/connectionDependenciesBridge", () => ({}));
@@ -26,6 +31,11 @@ vi.mock("../connection/connectionDdlBridge", () => ({}));
 vi.mock("../connection/objectEditorService", () => ({}));
 vi.mock("../connection/editorConnectionBindingService", () => ({
   EditorConnectionBindingService: { getActiveBinding: () => ({ profileId: "p1" }) },
+}));
+vi.mock("../connection/connectionTreeService", () => ({
+  ConnectionTreeService: {
+    getCache: (id: string) => tree[id] ?? { catalogs: [], schemas: [] },
+  },
 }));
 vi.mock("../connection/connectionService", () => ({
   ConnectionService: {
@@ -43,6 +53,7 @@ const run = async (name: string, args: unknown) =>
 
 beforeEach(() => {
   vi.resetAllMocks();
+  for (const id of Object.keys(tree)) delete tree[id];
   bridge.bridgeGetTableComment.mockResolvedValue({});
   bridge.bridgeListConstraints.mockResolvedValue({ constraints: [] });
   bridge.bridgeListForeignKeys.mockResolvedValue({ foreignKeys: [] });
@@ -75,37 +86,99 @@ it("warns that the name may be wrong when the structure is empty", async () => {
   expect(result.note).toContain("may be wrong");
 });
 
-it("searches every connection by partial name, closest names first", async () => {
+const table = (name: string, commentSnippet?: string) => ({
+  schemaName: "S",
+  name,
+  kind: "table",
+  commentSnippet,
+});
+const names = (objects: { name: string }[]) => objects.map((object) => object.name);
+
+it("puts name and comment matches before column-comment matches, and limits those", async () => {
   bridge.bridgeFindObjectsByName.mockImplementation(async (id: string) => {
     if (id === "p2") throw new Error("timeout");
     return {
       objects: [
-        { schemaName: "S", name: "CUST", kind: "table", commentSnippet: "order owner" },
-        { schemaName: "S", name: "ORDER_ITEMS", kind: "table" },
-        { schemaName: "S", name: "ORDERS", kind: "table" },
+        ...Array.from({ length: 50 }, (_, index) => table(`A${100 + index}`, "other")),
+        table("JAA010MS", "store master"),
+        table("CIA010MS", "store reservations by date"),
+        table("STORE_X"),
       ],
     };
   });
-  const result = await run("search_objects", { text: "order", kinds: ["table"] });
+  const result = await run("search_objects", { terms: ["store"], kinds: ["table"] });
   expect(bridge.bridgeFindObjectsByName).toHaveBeenCalledWith(
     "p1",
-    "order",
+    "store",
     expect.objectContaining({ contains: true, kinds: ["table"] }),
   );
-  expect(result.matches.map((match: { name: string }) => match.name)).toEqual([
-    "ORDERS",
-    "ORDER_ITEMS",
-    "CUST",
+  expect(names(result.connections.Sales).slice(0, 4)).toEqual([
+    "STORE_X",
+    "JAA010MS",
+    "CIA010MS",
+    "A100",
   ]);
+  expect(result.connections.Sales).toHaveLength(13);
+  expect(result.connections.Sales[3].matchedOn).toBe("columnComment");
+  expect(result.omitted).toBe(40);
   expect(result.incompleteConnections).toEqual(["HR"]);
 });
 
-it("limits the search to one connection and rejects bad input", async () => {
+it("ranks objects matching more terms first and lists each object once", async () => {
+  bridge.bridgeFindObjectsByName.mockResolvedValue({
+    objects: [table("A", "store"), table("B", "store master table")],
+  });
+  const result = await run("search_objects", {
+    terms: ["store", "master", "store"],
+    connectionName: "HR",
+  });
+  expect(bridge.bridgeFindObjectsByName.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+    ["p2", "store"],
+    ["p2", "master"],
+  ]);
+  expect(names(result.connections.HR)).toEqual(["B", "A"]);
+});
+
+it("adds objects the Explorer loaded that the capped database search left out", async () => {
   bridge.bridgeFindObjectsByName.mockResolvedValue({ objects: [] });
-  await run("search_objects", { text: "order", connectionName: "HR" });
-  expect(bridge.bridgeFindObjectsByName.mock.calls.map((call) => call[0])).toEqual(["p2"]);
-  expect((await run("search_objects", { text: "o" })).error).toContain("2 characters");
-  expect((await run("search_objects", { text: "order", kinds: ["tabel"] })).error).toContain(
+  tree.p1 = {
+    catalogs: [],
+    schemas: [
+      {
+        name: "S",
+        groups: [
+          {
+            id: "tables",
+            objects: [
+              { name: "JAA010MS", kind: "table", comment: "Store master" },
+              { name: "OTHER", kind: "table" },
+            ],
+          },
+          { id: "views", objects: [{ name: "STORE_V", kind: "view" }] },
+        ],
+      },
+    ],
+  };
+  const result = await run("search_objects", { terms: ["store"], kinds: ["table"] });
+  expect(result.connections.Sales).toEqual([
+    { schema: "S", name: "JAA010MS", kind: "table", comment: "Store master", matchedOn: "comment" },
+  ]);
+});
+
+it("rejects bad search input", async () => {
+  expect((await run("search_objects", { terms: ["o"] })).error).toContain("2 characters");
+  expect((await run("search_objects", {})).error).toContain("2 characters");
+  expect((await run("search_objects", { terms: ["order"], kinds: ["tabel"] })).error).toContain(
     "kinds must be",
   );
+});
+
+it("opens a settings section, but only one that exists", async () => {
+  expect(await run("open_settings", { section: "database" })).toEqual({
+    opened: true,
+    section: "database",
+  });
+  expect(openSettings).toHaveBeenCalledWith("database");
+  expect((await run("open_settings", { section: "nope" })).error).toContain("section must be");
+  expect(openSettings).toHaveBeenCalledTimes(1);
 });

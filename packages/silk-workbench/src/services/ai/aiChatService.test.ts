@@ -10,7 +10,7 @@ vi.mock("./aiProviderService", () => ({
   },
 }));
 
-import { AiChatService } from "./aiChatService";
+import { AiChatService, toHistoryContent } from "./aiChatService";
 
 const contents = () => AiChatService.getState().messages.map((message) => message.content);
 
@@ -45,4 +45,19 @@ it("does not regenerate a local note that has no question", async () => {
   AiChatService.appendLocalAssistantMessage("note");
   await AiChatService.regenerateLastAnswer();
   expect(contents()).toEqual(["q1", "a1", "q2", "a2", "note"]);
+});
+
+it("leaves bare SELECT suggestions out of what the model sees again", () => {
+  const history = (content: string) => toHistoryContent({ role: "assistant", content });
+  expect(
+    history("Found **T1**.\n\nTo see its rows, run this:\n\n```sql\nSELECT * FROM S.T1;\n```"),
+  ).toBe("Found **T1**.");
+  const filtered = "Try:\n\n```sql\nSELECT * FROM S.T1 WHERE ID = 1;\n```";
+  expect(history(filtered)).toBe(filtered);
+  const bare = "```sql\nSELECT * FROM S.T1\n```";
+  expect(history(`* **T1** (orders)\n${bare}`)).toBe("* **T1** (orders)");
+  expect(history(`${filtered}\n${bare}`)).toBe(filtered);
+  const onlySelect = "```sql\nSELECT * FROM S.T1\n```";
+  expect(history(onlySelect)).toBe(onlySelect);
+  expect(toHistoryContent({ role: "user", content: onlySelect })).toBe(onlySelect);
 });
