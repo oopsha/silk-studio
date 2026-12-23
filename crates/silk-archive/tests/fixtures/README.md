@@ -8,3 +8,5 @@
 - https://github.com/libarchive/libarchive/blob/master/libarchive/test/test_read_format_rar5_stored.rar.uu
 
 함께 제공한 `libarchive-COPYING.txt`를 참조하세요.
+
+`rar5-encrypted-names.rar`는 RAR5 형식 문서를 따라 직접 만든 파일로, 파일 이름까지 암호화되어 있습니다(암호 `secret`).

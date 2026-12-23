@@ -324,3 +324,28 @@ fn repairs_damaged_archives_into_a_new_one() {
     assert!(repair_archive(&cut, &cut, None, &cancelled, |_| {}).is_err());
     assert!(fs::read_dir(&workspace.0).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with(".silk-zip-repair")));
 }
+
+#[test]
+fn archives_with_encrypted_names_need_their_password() {
+    let workspace = Workspace::new();
+    let inputs = sample(&workspace);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let seven = workspace.0.join("names.7z");
+    create_archive_entries(ArchiveFormat::SevenZip, &inputs, &seven, 6, Some("secret"), None, &cancelled, |_| {}, None).unwrap();
+    let rar = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rar5-encrypted-names.rar");
+
+    for (archive, name) in [(&seven, "dir/한글.txt"), (&rar, "폴더/비밀.txt")] {
+        assert_eq!(silk_archive::list_archive(archive).unwrap_err(), "암호가 필요한 압축 파일입니다.");
+        assert_eq!(silk_archive::list_archive_with_password(archive, Some("wrong")).unwrap_err(), "암호가 올바르지 않습니다.");
+        let listing = silk_archive::list_archive_with_password(archive, Some("secret")).unwrap();
+        let entry = listing.entries.iter().find(|entry| entry.path == name).unwrap();
+        assert!(entry.encrypted);
+
+        // Extraction asks again instead of calling the archive damaged.
+        let out = workspace.0.join(format!("out-{}", listing.format));
+        assert_eq!(extract_archive(archive, &out, Some("wrong"), false, &cancelled, |_| {}).unwrap_err(), "암호가 올바르지 않습니다.");
+        extract_archive(archive, &out, Some("secret"), false, &cancelled, |_| {}).unwrap();
+        assert!(out.join(name).is_file());
+    }
+    assert_eq!(fs::read(workspace.0.join("out-RAR5/폴더/비밀.txt")).unwrap(), b"hello encrypted rar\n");
+}

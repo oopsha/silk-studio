@@ -43,8 +43,11 @@ unsafe extern "C" {
     ) -> c_int;
     fn silk_7zip_list_entries(
         archive_path: *const c_char,
+        password: *const c_char,
         callback: Option<EntryCallback>,
         context: *mut c_void,
+        need_password: *mut c_int,
+        format: *mut c_char,
     ) -> c_int;
     fn silk_7zip_list_split_zip(
         archive_path: *const c_char,
@@ -288,15 +291,35 @@ unsafe extern "C" fn collect_entry(
     0
 }
 
-/// Lists a ZIP from its central directory with the 7-Zip SDK. `None` when the SDK cannot read it
-/// (or finds nothing), so the caller falls back to libarchive.
-fn list_zip_with_sdk(path: &Path) -> Result<Option<ArchiveListing>, String> {
+/// Lists an archive with the 7-Zip SDK. `None` when the SDK cannot read it (or finds nothing).
+/// Fails when the names are encrypted and `password` is missing or wrong.
+fn list_with_sdk(path: &Path, password: Option<&str>) -> Result<Option<ArchiveListing>, String> {
     let Some(path_string) = path.to_str() else { return Ok(None) };
     let Ok(path_c) = CString::new(path_string) else { return Ok(None) };
+    let password_c = password
+        .filter(|value| !value.is_empty())
+        .map(|value| CString::new(value).map_err(|_| "암호가 올바르지 않습니다."))
+        .transpose()?;
     let mut listing = EntryListing { entries: Vec::new(), name_bytes: 0, error: None };
+    let mut need_password = 0;
+    let mut format = [0 as c_char; 32];
     let status = unsafe {
-        silk_7zip_list_entries(path_c.as_ptr(), Some(collect_entry), (&mut listing as *mut EntryListing).cast())
+        silk_7zip_list_entries(
+            path_c.as_ptr(),
+            password_c.as_ref().map_or(std::ptr::null(), |value| value.as_ptr()),
+            Some(collect_entry),
+            (&mut listing as *mut EntryListing).cast(),
+            &mut need_password,
+            format.as_mut_ptr(),
+        )
     };
+    if need_password != 0 {
+        return Err(if password_c.is_some() {
+            "암호가 올바르지 않습니다.".into()
+        } else {
+            "암호가 필요한 압축 파일입니다.".into()
+        });
+    }
     if let Some(error) = listing.error {
         return Err(error);
     }
@@ -305,7 +328,7 @@ fn list_zip_with_sdk(path: &Path) -> Result<Option<ArchiveListing>, String> {
     }
     Ok(Some(ArchiveListing {
         path: path.to_string_lossy().into_owned(),
-        format: "ZIP".into(),
+        format: unsafe { string(format.as_ptr()) }.unwrap_or_default().to_uppercase(),
         engine: "7-Zip SDK".into(),
         entries: listing.entries,
         warnings: Vec::new(),
@@ -420,6 +443,11 @@ fn list_split_zip(path: &Path) -> Result<ArchiveListing, String> {
 /// Inspect headers without writing to disk. This is not an archive integrity test.
 /// Reject excessive listings rather than silently returning a partial archive.
 pub fn list_archive(path: &Path) -> Result<ArchiveListing, String> {
+    list_archive_with_password(path, None)
+}
+
+/// Like `list_archive`; `password` opens an archive whose file names are encrypted as well.
+pub fn list_archive_with_password(path: &Path, password: Option<&str>) -> Result<ArchiveListing, String> {
     locale::ensure_utf8();
     if !path.is_file() {
         return Err("압축 파일을 찾을 수 없습니다.".into());
@@ -437,10 +465,25 @@ pub fn list_archive(path: &Path) -> Result<ArchiveListing, String> {
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
     {
-        if let Some(listing) = list_zip_with_sdk(path)? {
+        if let Some(listing) = list_with_sdk(path, password)? {
             return Ok(listing);
         }
     }
+    if password.is_some_and(|value| !value.is_empty()) {
+        if let Some(listing) = list_with_sdk(path, password)? {
+            return Ok(listing);
+        }
+    }
+    list_with_libarchive(path).or_else(|error| {
+        // libarchive cannot read encrypted headers. Other archives it rejects stay rejected.
+        match list_with_sdk(path, password)? {
+            Some(listing) if listing.entries.iter().any(|entry| entry.encrypted) => Ok(listing),
+            _ => Err(error),
+        }
+    })
+}
+
+fn list_with_libarchive(path: &Path) -> Result<ArchiveListing, String> {
     let handle = unsafe { archive_read_new() };
     if handle.is_null() {
         return Err("압축 엔진을 초기화하지 못했습니다.".into());

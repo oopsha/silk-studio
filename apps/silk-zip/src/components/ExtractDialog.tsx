@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
 import { cancelArchive, extractArchive, openOutputFolder, resolveExtractConflict, type ConflictAction, type ExtractConflict, repairArchive, revealInFolder, testArchive, updateArchive, type EntryChange, type NewEntry, type CreateProgress, type ExtractResult, type RepairResult, uniqueFolder } from "../archive.ts";
+import { passwordFor } from "../archivePasswords.ts";
 import { getZipSettings } from "../zipSettings.ts";
 import { pickExtractFolder } from "../pickExtractFolder.ts";
 import { isNamedTarget, parentFolder, rememberFolder, resolveTargetFolder, type ExtractTarget } from "../extractTargets.ts";
@@ -67,6 +68,7 @@ export function useExtraction() {
     try {
       while (job.current) {
         const current = job.current;
+        password ||= passwordFor(current.archivePath);
         setState({ phase: "running", progress: null });
         const item: BatchItem = { archivePath: current.archivePath, outputDir: current.outputDir, extracted: 0, skipped: 0 };
         try {
@@ -100,6 +102,7 @@ export function useExtraction() {
     const current = job.current;
     if (!current) return;
     if (current.batch) return runBatch(password, current.batch);
+    password ||= passwordFor(current.archivePath);
     active.current = true;
     setState({ phase: "running", progress: null });
     const startedAt = performance.now();

@@ -219,3 +219,22 @@ mod platform {
         Err("이 운영체제에서는 파일 클립보드를 지원하지 않습니다.".into())
     }
 }
+
+/// Sends the standard copy or paste to the focused text field. On macOS the menu's Cmd+C and Cmd+V
+/// reach the app instead of the field. (Not async: it has to run on the main thread.)
+#[tauri::command]
+pub fn native_text_edit(paste: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{class, msg_send, runtime::AnyObject, sel};
+        let action = if paste { sel!(paste:) } else { sel!(copy:) };
+        let nothing: *const AnyObject = std::ptr::null();
+        // SAFETY: called on the main thread; a nil target means the first responder.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: bool = msg_send![app, sendAction: action, to: nothing, from: nothing];
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = paste;
+}

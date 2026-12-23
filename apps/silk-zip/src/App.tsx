@@ -28,7 +28,7 @@ import { AboutDialogService } from "@silk-studio/workbench/services/diagnostics/
 import ConfirmDialog from "@silk-studio/workbench/components/dialogs/ConfirmDialog.tsx";
 import { ConfirmDialogService } from "@silk-studio/workbench/services/dialog/confirmDialogService.ts";
 import { getCurrentWindow, ProgressBarStatus, LogicalSize } from "@tauri-apps/api/window";
-import { cancelArchive, createArchive, openInstallFolder, openWebsite, listArchive, openOutputFolder, revealInFolder, openNewWindow, exitApp, takeOpenedFiles, saveArchiveAs, clipboardPrepareDir, clipboardCopyDir, clipboardReadFiles, isElevated, reportArchiveProgressDiagnostic, takeLaunchRequest, showJobWindow, uniquePath, waitExtractFolder, type ArchiveListing, type CreateProgress } from "./archive";
+import { cancelArchive, createArchive, openInstallFolder, openWebsite, openOutputFolder, revealInFolder, openNewWindow, exitApp, takeOpenedFiles, saveArchiveAs, clipboardPrepareDir, clipboardCopyDir, clipboardReadFiles, isElevated, reportArchiveProgressDiagnostic, takeLaunchRequest, showJobWindow, uniquePath, waitExtractFolder, type ArchiveListing, type CreateProgress } from "./archive";
 import { startNativeMenubar } from "@silk-studio/workbench/services/nativeMenubar/nativeMenubarService.ts";
 import CommandPalette from "@silk-studio/workbench/components/commands/index.ts";
 import ZipSettingsPage from "./components/ZipSettingsPage";
@@ -47,6 +47,9 @@ import { usePendingChanges, type PendingState } from "./pendingChanges";
 import CommandBar from "./components/CommandBar";
 import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
 import { ExtractDialog, useExtraction } from "./components/ExtractDialog";
+import { PasswordDialog } from "./components/PasswordDialog";
+import { openListing, rememberPassword } from "./archivePasswords";
+import { editFocusedText } from "./editFocusedText";
 import { useCompressionDraft } from "./components/useCompressionDraft";
 import { startRecentArchives } from "./recentArchives";
 import { archiveStem, joinPath, parentFolder, type ExtractTarget } from "./extractTargets";
@@ -292,8 +295,9 @@ function App() {
         setOpening(path);
         setLoading(true);
         setError(null);
-        const result = await listArchive(path);
-        if (!disposed) setArchive(result);
+        const result = await openListing(path);
+        if (!result) launchOpenRef.current = false;
+        else if (!disposed) setArchive(result);
       } catch (reason) {
         launchOpenRef.current = false;
         if (!disposed) setError(String(reason));
@@ -325,8 +329,8 @@ function App() {
         setOpening(path);
         setLoading(true);
         setError(null);
-        const result = await listArchive(path);
-        if (!disposed) setArchive(result);
+        const result = await openListing(path);
+        if (result && !disposed) setArchive(result);
       } catch (reason) {
         if (!disposed) setError(String(reason));
       } finally {
@@ -419,8 +423,8 @@ function App() {
           try {
             setLoading(true);
             setError(null);
-            const result = await listArchive(target);
-            if (!disposed) setArchive(result);
+            const result = await openListing(target);
+            if (result && !disposed) setArchive(result);
           } catch (reason) {
             if (!disposed) setError(String(reason));
           } finally {
@@ -485,9 +489,9 @@ function App() {
         updateZipSettings({ visibleColumns: ZIP_COLUMNS.map((item) => item.id).filter((id) => next.includes(id)) });
       })),
       ...ZIP_VIEW_MODES.map((mode) => CommandsRegistry.registerCommand(`silkZip.viewMode.${mode.id}`, () => updateZipSettings({ viewMode: mode.id }))),
-      CommandsRegistry.registerCommand("silkZip.edit.copy", () => addActions.current.copy()),
+      CommandsRegistry.registerCommand("silkZip.edit.copy", () => { if (!editFocusedText(false)) addActions.current.copy(); }),
       KeybindingsRegistry.registerKeybinding("silkZip.edit.copy", "Ctrl+C"),
-      CommandsRegistry.registerCommand("silkZip.edit.paste", () => addActions.current.paste()),
+      CommandsRegistry.registerCommand("silkZip.edit.paste", () => { if (!editFocusedText(true)) addActions.current.paste(); }),
       KeybindingsRegistry.registerKeybinding("silkZip.edit.paste", "Ctrl+V"),
     ];
     const removeSelected = () => {
@@ -528,8 +532,8 @@ function App() {
         setOpening(path);
         setLoading(true);
         setError(null);
-        const result = await listArchive(path);
-        setArchive(result);
+        const result = await openListing(path);
+        if (result) setArchive(result);
         setPage(null);
       } catch (reason) {
         setError(String(reason));
@@ -619,7 +623,7 @@ function App() {
     const archivePath = archive.path;
     const { changes, adds } = pending.request();
     void extractionController.startUpdate(archivePath, changes, adds, () => {
-      void listArchive(archivePath).then((result) => { setArchive(result); setError(null); }).catch((reason) => setError(String(reason)));
+      void openListing(archivePath).then((result) => { if (result) setArchive(result); setError(null); }).catch((reason) => setError(String(reason)));
     });
   };
   const chooseOutputPath = async (): Promise<string | null> => {
@@ -703,6 +707,7 @@ function App() {
         };
         setCompressionProgress(progress);
       });
+      rememberPassword(result.path, password);
       setCompletedArchive({ ...result, elapsedMs: performance.now() - compressionStartedAt, inputBytes: progressDiagnostics.latest.totalBytes });
       setOutputConfirmed(false);
     } catch (reason) {
@@ -954,8 +959,8 @@ function App() {
       return;
     }
     try {
-      const listing = await listArchive(completedArchive.path);
-      setArchive(listing);
+      const listing = await openListing(completedArchive.path);
+      if (listing) setArchive(listing);
       setCompletedArchive(null);
     } catch (reason) {
       setCompletedArchive(null);
@@ -1120,6 +1125,7 @@ function App() {
       <AboutDialog appName="Silk Zip" appVersion={packageInfo.version} fetchRuntimeInfo={false} showDatabaseRuntimeInfo={false} showLogFolderAction={false} showAiCallLogAction={false} extraAction={{ label: tr("오픈 소스 라이선스"), onClick: () => setLicensesOpen(true) }} />
       {licensesOpen ? <LicensesDialog onClose={closeLicenses} /> : null}
       <ExtractDialog controller={extractionController} />
+      <PasswordDialog />
     </main>
   );
 }

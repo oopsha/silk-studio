@@ -376,7 +376,14 @@ class SilkZipOpenCallback final : public IArchiveOpenCallback,
 
  public:
   bool password_requested = false;
+  bool password_used = false;
   UString password;
+
+  // Whether opening failed for want of a (correct) password. With a wrong one the handler only
+  // reports that it cannot read the headers.
+  bool password_failed(HRESULT result) const {
+    return password_requested || (result != S_OK && password_used);
+  }
 
   Z7_COM7F_IMF(CryptoGetTextPassword(BSTR *value)) {
     if (!value) return E_INVALIDARG;
@@ -385,6 +392,7 @@ class SilkZipOpenCallback final : public IArchiveOpenCallback,
       password_requested = true;
       return E_ABORT;
     }
+    password_used = true;
     return StringToBstr(password, value);
   }
 
@@ -1348,7 +1356,7 @@ extern "C" int silk_7zip_extract(const char *archive_path, const char *output_di
   OpenedArchive opened;
   // Repair mode also accepts an archive that starts after other bytes (the first 64 MB are searched).
   HRESULT result = open_detected(input, file_name, open_callback, true, opened, salvage ? (64ULL << 20) : 0);
-  if (open_spec->password_requested) out->need_password = 1;
+  if (open_spec->password_failed(result)) out->need_password = 1;
   if (result != S_OK) return static_cast<int>(result);
   strncpy(out->format, opened.format.Ptr(), sizeof(out->format) - 1);
 
@@ -1702,7 +1710,7 @@ extern "C" int silk_7zip_update_archive(const char *archive_path, const char *ou
   UString file_name = fs2us(FString(native_archive.Ptr() + (separator >= 0 ? separator + 1 : 0)));
   OpenedArchive opened;
   HRESULT result = open_detected(input, file_name, open_callback, false, opened);
-  if (open_spec->password_requested) out->need_password = 1;
+  if (open_spec->password_failed(result)) out->need_password = 1;
   if (result != S_OK) return static_cast<int>(result);
   strncpy(out->format, opened.format.Ptr(), sizeof(out->format) - 1);
   AString format = opened.format;
@@ -1845,21 +1853,30 @@ extern "C" int silk_7zip_update_archive(const char *archive_path, const char *ou
 
 // Every entry in one pass, read from the central directory only (libarchive visits each local
 // header, which on a large archive means one seek per entry). A non-zero return stops the listing.
+// `need_password` becomes 1 when the names are encrypted and the password is missing or wrong;
+// `format` (32 bytes) receives the format's name.
 typedef int (*SilkArchiveEntryCallback)(const char *path, std::uint64_t size, int size_set, int is_directory,
                                         int is_encrypted, std::uint64_t packed_size, int packed_set,
                                         std::int64_t modified, int modified_set, std::uint32_t crc, int crc_set,
                                         const char *method, std::uint32_t attributes, int attributes_set,
                                         void *context);
 
-extern "C" int silk_7zip_list_entries(const char *archive_path, SilkArchiveEntryCallback callback,
-                                       void *context) {
-  if (!archive_path || !callback) return static_cast<int>(E_INVALIDARG);
+extern "C" int silk_7zip_list_entries(const char *archive_path, const char *password,
+                                       SilkArchiveEntryCallback callback, void *context,
+                                       int *need_password, char *format) {
+  if (!archive_path || !callback || !need_password || !format) return static_cast<int>(E_INVALIDARG);
+  *need_password = 0;
+  memset(format, 0, 32);
+  // Encrypted headers are read with the CRC table; nothing else may have filled it yet.
+  static std::once_flag crc_initialized;
+  std::call_once(crc_initialized, CrcGenerateTable);
   const FString native_archive = file_system_path(archive_path);
   CInFileStream *input_spec = new CInFileStream;
   CMyComPtr<IInStream> input = input_spec;
   if (!input_spec->Open(native_archive)) return static_cast<int>(E_FAIL);
   SilkZipOpenCallback *open_spec = new SilkZipOpenCallback(native_archive);
   CMyComPtr<IArchiveOpenCallback> open_callback = open_spec;
+  open_spec->password = from_utf8(password ? password : "");
 
   int separator = -1;
   for (unsigned i = 0; i < native_archive.Len(); ++i)
@@ -1867,7 +1884,9 @@ extern "C" int silk_7zip_list_entries(const char *archive_path, SilkArchiveEntry
   UString file_name = fs2us(FString(native_archive.Ptr() + (separator >= 0 ? separator + 1 : 0)));
   OpenedArchive opened;
   HRESULT result = open_detected(input, file_name, open_callback, true, opened);
+  if (open_spec->password_failed(result)) *need_password = 1;
   if (result != S_OK) return static_cast<int>(result);
+  strncpy(format, opened.format.Ptr(), 31);
 
   UInt32 items = 0;
   result = opened.archive->GetNumberOfItems(&items);

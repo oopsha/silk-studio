@@ -26,8 +26,8 @@ export type CreateProgress = {
 export type CreateIssue = { path: string; kind: "changed" | "deleted" | "inUse" };
 export type CreateResult = { path: string; entries: number; size: number; issues: CreateIssue[] };
 
-export function listArchive(path: string): Promise<ArchiveListing> {
-  return invoke("archive_list", { path });
+export function listArchive(path: string, password = ""): Promise<ArchiveListing> {
+  return invoke("archive_list", { path, password: password || null });
 }
 
 export function createArchive(

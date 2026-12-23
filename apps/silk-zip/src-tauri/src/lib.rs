@@ -254,6 +254,7 @@ pub fn run() {
             clipboard::clipboard_prepare_dir,
             clipboard::clipboard_copy_dir,
             clipboard::clipboard_read_files,
+            clipboard::native_text_edit,
             archive::is_elevated,
             archive::reveal_in_folder,
             file_sizes,
