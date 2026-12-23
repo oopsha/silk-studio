@@ -1,0 +1,3 @@
+/* Needed beside ko.lproj, or other languages would fall back to Korean. */
+CFBundleDisplayName = "Silk Zip";
+CFBundleName = "Silk Zip";

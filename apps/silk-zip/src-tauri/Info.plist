@@ -4,6 +4,8 @@
      EXTENSIONS in src/file_assoc.rs). "Alternate" offers the app without taking types from the current default. -->
 <plist version="1.0">
 <dict>
+	<!-- The localized names are in macos/<language>.lproj/InfoPlist.strings. -->
+	<key>LSHasLocalizedDisplayName</key><true/>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

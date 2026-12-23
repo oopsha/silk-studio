@@ -1,0 +1,3 @@
+/* The app name in Finder, the Dock and Spotlight on a Korean system. */
+CFBundleDisplayName = "실크집";
+CFBundleName = "실크집";

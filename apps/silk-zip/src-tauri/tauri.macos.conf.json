@@ -21,7 +21,9 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "files": {
-        "PlugIns/SilkZipFinder.appex": "../macos-extension/build/SilkZipFinder.appex"
+        "PlugIns/SilkZipFinder.appex": "../macos-extension/build/SilkZipFinder.appex",
+        "Resources/ko.lproj/InfoPlist.strings": "macos/ko.lproj/InfoPlist.strings",
+        "Resources/en.lproj/InfoPlist.strings": "macos/en.lproj/InfoPlist.strings"
       },
       "signingIdentity": "-"
     },
