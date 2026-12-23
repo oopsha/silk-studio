@@ -1,3 +1,4 @@
+import type { AiProviderId } from "../../platform/configuration/configurationDefaults";
 import type { AiChatRole } from "./aiProviderTypes";
 
 export type AiChatMessageStatus = "streaming" | "done" | "error";
@@ -8,6 +9,11 @@ export type AiChatUiMessage = {
   content: string;
   status: AiChatMessageStatus;
   error?: string;
+  /** When it was sent (user) or finished (assistant). Missing in chats from older versions. */
+  at?: number;
+  /** What answered; assistant messages only. */
+  provider?: AiProviderId;
+  model?: string;
 };
 
 export type AiChatSessionState = {

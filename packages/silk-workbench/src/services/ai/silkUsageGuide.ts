@@ -77,7 +77,7 @@ export const SILK_USAGE_TOPICS: readonly SilkUsageTopic[] = [
     id: "settings",
     title: "Settings, language, themes, keybindings",
     content: [
-      "Settings (Ctrl+,) sections: Appearance (language, color theme, UI font size), Editor (font size, tab size, line numbers, minimap, sticky scroll, word wrap), Database (query timeout, autocommit, read-only mode, Explorer preload, bind-parameter style), Query Result (max rows, row height), AI. App Settings as a whole can be exported/imported as JSON here too — separate from, and not including, connection profiles.",
+      "Settings (Ctrl+,) sections: Appearance (language, color theme), Editor (font size, tab size, line numbers, minimap, sticky scroll, word wrap), Database (query timeout, autocommit, read-only mode, Explorer preload, bind-parameter style), Query Result (max rows, row height), AI. App Settings as a whole can be exported/imported as JSON here too — separate from, and not including, connection profiles.",
       "Read-only mode is one global switch for every connection: it blocks any write statement at the moment you try to run it (not just at save time), Explorer Rename/Drop, query-result grid saves, PL/SQL save/compile, and AI-proposed SQL execution — SELECT and Explain still work.",
       "Language: Settings → Appearance → Language, English or 한국어; the whole UI including this chat updates immediately and persists.",
       "Appearance/theme: Settings → Appearance → Color Theme, or the gear (Manage) menu's Themes submenu: System (follows the OS), Dark, Light.",

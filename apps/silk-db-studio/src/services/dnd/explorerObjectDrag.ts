@@ -1,8 +1,10 @@
 /**
- * Pointer-based Connections explorer → SQL editor drag session.
+ * Pointer-based Connections explorer → SQL editor / AI chat drag session.
  * Avoids HTML5 DnD so it works alongside Tauri native OS file-drop
  * (dragDropEnabled / onDragDropEvent) on Windows WebView2.
  */
+
+import { dropIntoChat, updateChatDropHover } from "./chatDrop";
 
 export type SilkExplorerObjectDragPayload = {
   schemaName: string;
@@ -40,7 +42,9 @@ export function decodeExplorerObjectDrag(
 }
 
 type ActiveDrag = {
-  payload: SilkExplorerObjectDragPayload;
+  /** Null for schemas and databases, which only the chat accepts. */
+  payload: SilkExplorerObjectDragPayload | null;
+  chatReference: string | undefined;
   label: string;
   pointerId: number;
   startX: number;
@@ -83,6 +87,7 @@ function clearDrag(): void {
   if (!activeDrag) return;
   removeGhost(activeDrag.ghost);
   dragCallbacks.onDragMove?.(null);
+  updateChatDropHover(null);
   document.documentElement.classList.remove("silk-explorer-dragging");
   activeDrag = null;
 }
@@ -114,7 +119,16 @@ function onPointerMove(event: PointerEvent): void {
   if (!activeDrag.active || !activeDrag.ghost) return;
   event.preventDefault();
   positionGhost(activeDrag.ghost, event.clientX, event.clientY);
-  dragCallbacks.onDragMove?.({ clientX: event.clientX, clientY: event.clientY });
+  const point = { clientX: event.clientX, clientY: event.clientY };
+  if (activeDrag.payload) dragCallbacks.onDragMove?.(point);
+  if (activeDrag.chatReference) updateChatDropHover(point);
+}
+
+/** A click caused by the drag itself comes right after pointerup; later ones are real clicks. */
+function resetClickSuppressionSoon(): void {
+  setTimeout(() => {
+    suppressNextClick = false;
+  }, 0);
 }
 
 function onPointerUp(event: PointerEvent): void {
@@ -128,6 +142,8 @@ function onPointerUp(event: PointerEvent): void {
 
   clearDrag();
   detachListeners();
+  resetClickSuppressionSoon();
+  if (drag.active && dropIntoChat(drag.chatReference, event)) return;
 
   if (dropped) {
     const { onExplorerObjectDrop } = dragCallbacks;
@@ -190,7 +206,8 @@ export function setExplorerObjectDropHandler(
  * Call from `pointerdown` on an object row (primary button only).
  */
 export function beginExplorerObjectPointerDrag(input: {
-  payload: SilkExplorerObjectDragPayload;
+  payload: SilkExplorerObjectDragPayload | null;
+  chatReference?: string;
   label: string;
   pointerId: number;
   clientX: number;
@@ -199,6 +216,7 @@ export function beginExplorerObjectPointerDrag(input: {
   clearDrag();
   activeDrag = {
     payload: input.payload,
+    chatReference: input.chatReference,
     label: input.label,
     pointerId: input.pointerId,
     startX: input.clientX,

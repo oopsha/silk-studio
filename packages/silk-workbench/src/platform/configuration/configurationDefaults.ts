@@ -21,7 +21,6 @@ export type WorkbenchConfiguration = {
   "workbench.navigationControl.enabled": boolean;
   "workbench.layoutControl.enabled": boolean;
   "workbench.colorTheme": ColorThemeId;
-  "workbench.fontSize": number;
   "workbench.locale": LocaleId;
   /** CSS font-family list for code editors; empty uses the platform default. */
   "editor.fontFamily": string;
@@ -87,7 +86,6 @@ export const CONFIGURATION_DEFAULTS: WorkbenchConfiguration = {
   "workbench.navigationControl.enabled": true,
   "workbench.layoutControl.enabled": true,
   "workbench.colorTheme": "system",
-  "workbench.fontSize": 13,
   "workbench.locale": "en",
   "editor.fontFamily": getEditorFontFamily(),
   "editor.fontLigatures": true,
@@ -119,7 +117,7 @@ export const CONFIGURATION_DEFAULTS: WorkbenchConfiguration = {
   "sql.parameters.mybatisEnabled": true,
   "ai.enabled": true,
   "ai.provider": "gemini",
-  "ai.model": "gemini-3.5-flash",
+  "ai.model": "gemini-helium",
   "ai.customBaseUrl": "",
   "ai.context.includeSchema": true,
   "ai.context.includeSelection": true,

@@ -3,6 +3,7 @@ import {
   AppNotificationService,
   type AppNotification,
 } from "../../services/notifications/appNotificationService";
+import { useReplacedAiModelNotice } from "../../services/ai/useReplacedAiModelNotice";
 import "./AppToast.css";
 
 function AppToast() {
@@ -15,6 +16,9 @@ function AppToast() {
       setNotification(AppNotificationService.getCurrent());
     });
   }, []);
+
+  // After the subscription above: this may show a notification right away.
+  useReplacedAiModelNotice();
 
   if (!notification) {
     return null;

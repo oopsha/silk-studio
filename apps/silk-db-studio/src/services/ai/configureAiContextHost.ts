@@ -1,4 +1,7 @@
-import { configureAiContextHost } from "@silk-studio/workbench/services/ai/aiContextHost.ts";
+import {
+  configureAiContextHost,
+  type AiConnectionContext,
+} from "@silk-studio/workbench/services/ai/aiContextHost.ts";
 import { ConnectionService } from "../connection/connectionService";
 import { ConnectionTreeService } from "../connection/connectionTreeService";
 import {
@@ -112,13 +115,23 @@ function buildQueryHistoryText(
   return blocks.length > 0 ? blocks.join("\n") : null;
 }
 
+function describeConnectError(): AiConnectionContext["connectError"] {
+  const failure = ConnectionService.getConnectError();
+  if (!failure) return undefined;
+  return {
+    profileName: failure.profile.name,
+    dialectLabel: getConnectionDriver(failure.profile.driverId).label,
+    message: failure.message.replace("__SILK_CONNECTION_LOST__", "").trim(),
+  };
+}
+
 /** Wire DB Studio connection / Explorer / history / PL/SQL into the workbench AI context host. */
 export function configureDbStudioAiContextHost(): void {
   configureAiContextHost({
     getConnectionContext: () => {
       const profile = resolveAiContextProfile();
       if (!profile) {
-        return { connected: false };
+        return { connected: false, connectError: describeConnectError() };
       }
       const driver = getConnectionDriver(profile.driverId);
       return {
@@ -128,6 +141,7 @@ export function configureDbStudioAiContextHost(): void {
         dialectLabel: driver.label,
         catalog: profile.catalog,
         defaultSchema: effectiveDefaultSchema(profile),
+        connectError: describeConnectError(),
       };
     },
     getSchemaSummaryText: buildSchemaSummaryText,

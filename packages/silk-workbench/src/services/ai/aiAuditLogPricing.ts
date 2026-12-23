@@ -1,4 +1,9 @@
 import type { AiProviderId } from "../../platform/configuration/configurationDefaults";
+import {
+  AI_DEFAULT_MODEL,
+  findAiModel,
+  normalizeAiModelId,
+} from "../settings/aiSettingsConstants";
 
 /** USD per 1M tokens — rough list prices for estimation only (not billing). */
 export type AiModelPricing = {
@@ -6,40 +11,28 @@ export type AiModelPricing = {
   outputPerMillionUsd: number;
 };
 
-const MODEL_PRICING: Record<string, AiModelPricing> = {
-  // Gemini (approx AI Studio / paid tier ballpark)
-  "gemini-3.5-flash": { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5 },
-  "gemini-3.6-flash": { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5 },
-  "gemini-3.1-flash-lite": { inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.4 },
-  // OpenAI
+/** Models no longer in the catalog that a saved choice may still use. */
+const LEGACY_PRICING: Record<string, AiModelPricing> = {
   "gpt-4o": { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 },
   "gpt-4o-mini": { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6 },
   "gpt-4.1": { inputPerMillionUsd: 2, outputPerMillionUsd: 8 },
-  "o3-mini": { inputPerMillionUsd: 1.1, outputPerMillionUsd: 4.4 },
-  // Anthropic
-  "claude-sonnet-4-20250514": {
-    inputPerMillionUsd: 3,
-    outputPerMillionUsd: 15,
-  },
-  "claude-3-5-haiku-20241022": {
-    inputPerMillionUsd: 0.8,
-    outputPerMillionUsd: 4,
-  },
 };
 
-const PROVIDER_DEFAULT: Record<AiProviderId, AiModelPricing> = {
-  gemini: { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5 },
-  openai: { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6 },
-  anthropic: { inputPerMillionUsd: 3, outputPerMillionUsd: 15 },
-  custom: { inputPerMillionUsd: 1, outputPerMillionUsd: 3 },
-};
+const CUSTOM_PRICING: AiModelPricing = { inputPerMillionUsd: 1, outputPerMillionUsd: 3 };
 
 export function resolveAiModelPricing(
   provider: AiProviderId,
   model: string,
 ): AiModelPricing {
-  const key = model.trim().replace(/^models\//i, "");
-  return MODEL_PRICING[key] ?? PROVIDER_DEFAULT[provider];
+  const known =
+    findAiModel(provider, model) ??
+    LEGACY_PRICING[normalizeAiModelId(model)] ??
+    findAiModel(provider, AI_DEFAULT_MODEL[provider]) ??
+    CUSTOM_PRICING;
+  return {
+    inputPerMillionUsd: known.inputPerMillionUsd,
+    outputPerMillionUsd: known.outputPerMillionUsd,
+  };
 }
 
 /** Returns undefined when neither token count is known. */

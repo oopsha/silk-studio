@@ -19,6 +19,8 @@ import type {
   AiWireMessage,
 } from "../aiToolTypes";
 
+const provider = "custom";
+
 function isAbortError(error: unknown): boolean {
   return (
     (error instanceof DOMException && error.name === "AbortError") ||
@@ -92,7 +94,6 @@ function parseToolCalls(raw: unknown): AiToolCall[] | undefined {
 
 async function completeOpenAiCompatible(
   request: AiChatTurnRequest,
-  provider: "openai" | "custom",
 ): Promise<AiChatTurnResult> {
   const model = request.model.trim();
   if (!model) {
@@ -196,7 +197,6 @@ async function completeOpenAiCompatible(
 
 async function* streamOpenAiCompatible(
   request: AiChatRequest,
-  provider: "openai" | "custom",
 ): AsyncGenerator<AiChatChunk, void, undefined> {
   const model = request.model.trim();
   if (!model) {
@@ -291,7 +291,6 @@ async function* streamOpenAiCompatible(
 
 async function testOpenAiCompatible(
   request: AiTestConnectionRequest,
-  provider: "openai" | "custom",
 ): Promise<void> {
   const model = request.model.trim();
   if (!model) {
@@ -344,26 +343,8 @@ async function testOpenAiCompatible(
   }
 }
 
-export const openaiClient: AiProviderClient = {
-  chat: (request) =>
-    streamOpenAiCompatible(
-      { ...request, baseUrl: "https://api.openai.com/v1" },
-      "openai",
-    ),
-  completeTurn: (request) =>
-    completeOpenAiCompatible(
-      { ...request, baseUrl: "https://api.openai.com/v1" },
-      "openai",
-    ),
-  testConnection: (request) =>
-    testOpenAiCompatible(
-      { ...request, baseUrl: "https://api.openai.com/v1" },
-      "openai",
-    ),
-};
-
 export const customOpenAiClient: AiProviderClient = {
-  chat: (request) => streamOpenAiCompatible(request, "custom"),
-  completeTurn: (request) => completeOpenAiCompatible(request, "custom"),
-  testConnection: (request) => testOpenAiCompatible(request, "custom"),
+  chat: (request) => streamOpenAiCompatible(request),
+  completeTurn: (request) => completeOpenAiCompatible(request),
+  testConnection: (request) => testOpenAiCompatible(request),
 };

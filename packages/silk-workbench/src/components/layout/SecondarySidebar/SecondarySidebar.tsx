@@ -14,6 +14,8 @@ import { AiChatService } from "../../../services/ai/aiChatService";
 import { useAiChat } from "../../../services/ai/useAiChat";
 import { useAiReadyState } from "../../../services/ai/useAiReadyState";
 import { AiChatMarkdown } from "./AiChatMarkdown";
+import { AiChatMessageActions } from "./AiChatMessageActions";
+import { SILK_CHAT_DROP_ATTR } from "./chatDropTarget";
 import "./SecondarySidebar.css";
 
 function SecondarySidebar() {
@@ -22,16 +24,35 @@ function SecondarySidebar() {
   const ready = useAiReadyState();
   const chat = useAiChat();
   const [draft, setDraft] = useState("");
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const provider = configuration["ai.provider"];
   const model = configuration["ai.model"];
+  const editing = chat.messages.some((message) => message.id === editingMessageId);
   const canSend = ready.ready && !chat.streaming && draft.trim().length > 0;
 
   useEffect(() => {
     return AiChatService.onDidRequestFocus(() => {
       inputRef.current?.focus();
+    });
+  }, []);
+
+  useEffect(() => {
+    return AiChatService.onDidRequestInsertDraft((text) => {
+      const input = inputRef.current;
+      if (!input) return;
+      const before = input.value.slice(0, input.selectionStart);
+      const after = input.value.slice(input.selectionEnd);
+      const head = `${before}${before && !/\s$/.test(before) ? " " : ""}${text}${
+        /^\s/.test(after) ? "" : " "
+      }`;
+      setDraft(head + after);
+      requestAnimationFrame(() => {
+        input.focus();
+        input.setSelectionRange(head.length, head.length);
+      });
     });
   }, []);
 
@@ -45,8 +66,22 @@ function SecondarySidebar() {
     event?.preventDefault();
     if (!canSend) return;
     const text = draft;
+    const replaceFromId = editing ? editingMessageId ?? undefined : undefined;
     setDraft("");
-    await AiChatService.sendMessage(text);
+    setEditingMessageId(null);
+    await AiChatService.sendMessage(text, { replaceFromId });
+    inputRef.current?.focus();
+  }
+
+  function startEditing(messageId: string, content: string) {
+    setEditingMessageId(messageId);
+    setDraft(content);
+    inputRef.current?.focus();
+  }
+
+  function cancelEditing() {
+    setEditingMessageId(null);
+    setDraft("");
     inputRef.current?.focus();
   }
 
@@ -54,6 +89,9 @@ function SecondarySidebar() {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void handleSubmit();
+    } else if (event.key === "Escape" && editing) {
+      event.preventDefault();
+      cancelEditing();
     }
   }
 
@@ -61,6 +99,7 @@ function SecondarySidebar() {
     <aside
       className="secondary-sidebar"
       aria-label={t("workbench.secondarySidebar.aiChat")}
+      {...(ready.ready ? { [SILK_CHAT_DROP_ATTR]: "" } : {})}
     >
       <header className="secondary-sidebar__header">
         <span className="secondary-sidebar__title">
@@ -130,7 +169,7 @@ function SecondarySidebar() {
             ) : null}
           </div>
         ) : (
-          chat.messages.map((message) => (
+          chat.messages.map((message, index) => (
             <div
               key={message.id}
               className={`secondary-sidebar__message secondary-sidebar__message--${message.role}${
@@ -171,6 +210,18 @@ function SecondarySidebar() {
                   ""
                 )}
               </div>
+              {message.status !== "streaming" ? (
+                <AiChatMessageActions
+                  message={message}
+                  disabled={!ready.ready || chat.streaming}
+                  canRegenerate={
+                    message.role === "assistant" &&
+                    index === chat.messages.length - 1 &&
+                    chat.messages[index - 1]?.role === "user"
+                  }
+                  onEdit={() => startEditing(message.id, message.content)}
+                />
+              ) : null}
             </div>
           ))
         )}
@@ -191,6 +242,20 @@ function SecondarySidebar() {
       ) : null}
 
       <form className="secondary-sidebar__composer" onSubmit={handleSubmit}>
+        {editing ? (
+          <div className="secondary-sidebar__editing">
+            <span>{t("app.ai.editingMessage")}</span>
+            <button
+              type="button"
+              className="secondary-sidebar__icon-button"
+              title={t("common.cancel")}
+              aria-label={t("common.cancel")}
+              onClick={cancelEditing}
+            >
+              <Codicon name="close" />
+            </button>
+          </div>
+        ) : null}
         <textarea
           ref={inputRef}
           className="secondary-sidebar__input"

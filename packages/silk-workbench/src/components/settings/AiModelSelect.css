@@ -1,0 +1,126 @@
+.ai-model-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-model-select svg,
+.ai-model-select__item svg {
+  flex: none;
+}
+
+.ai-model-select__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-model-select__badge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: nowrap;
+  opacity: 0.7;
+}
+
+.ai-model-select__badge--free {
+  opacity: 1;
+  font-weight: 600;
+}
+
+.ai-model-select__menu {
+  position: fixed;
+  z-index: 2600;
+  box-sizing: border-box;
+  padding: 4px;
+  color: var(--color-menu-foreground);
+  background-color: var(--color-menu-background);
+  border: 1px solid var(--color-menu-border);
+  border-radius: var(--corner-radius-large);
+  box-shadow: var(--shadow-lg);
+}
+
+/* "More models" is the last row, so its menu grows upwards from there. */
+.ai-model-select__menu--more {
+  position: absolute;
+  right: 100%;
+  bottom: -5px;
+}
+
+.ai-model-select__menu--right {
+  right: auto;
+  left: 100%;
+}
+
+.ai-model-select__more {
+  position: relative;
+}
+
+.ai-model-select__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px 0 4px;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: var(--corner-radius-medium);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+}
+
+.ai-model-select__item:hover,
+.ai-model-select__item:focus-visible,
+.ai-model-select__item[aria-expanded="true"] {
+  color: var(--color-menu-selection-foreground);
+  background-color: var(--color-menu-selection-background);
+  outline: 1px solid var(--color-menu-selection-border);
+  outline-offset: -1px;
+}
+
+.ai-model-select__check {
+  flex: none;
+  width: 16px;
+  text-align: center;
+}
+
+.ai-model-select__separator {
+  margin: 4px 0;
+  border-bottom: 1px solid var(--color-menu-separator);
+}
+
+.ai-model-note {
+  margin: 6px 0 0;
+  color: var(--color-description);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ai-model-note__link {
+  padding: 0;
+  color: var(--color-link, var(--vscode-textLink-foreground, #4daafc));
+  background: none;
+  border: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ai-model-note__link:hover,
+.ai-model-note__link:focus-visible {
+  text-decoration: underline;
+}

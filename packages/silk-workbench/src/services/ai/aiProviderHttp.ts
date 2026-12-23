@@ -126,7 +126,7 @@ export function formatProviderErrorMessage(
     if (provider === "gemini") {
       return detail
         ? `Gemini model/endpoint not found: ${detail}`
-        : "Gemini model was not found for this key. Try gemini-3.5-flash, or create a fresh AI Studio key restricted to Generative Language API.";
+        : "Gemini model was not found for this key. Try gemini-helium, or create a fresh AI Studio key restricted to Generative Language API.";
     }
     return detail
       ? `Model or endpoint not found: ${detail}`
@@ -146,7 +146,7 @@ export function formatProviderErrorMessage(
 
   if (code === "unavailable") {
     if (provider === "gemini") {
-      return "Gemini is temporarily overloaded (high demand). Wait a moment and retry, or switch to another model such as gemini-3.1-flash-lite.";
+      return "Gemini is temporarily overloaded (high demand). Wait a moment and retry, or switch to another model such as gemini-3.5-flash-lite.";
     }
     return "AI provider is temporarily unavailable. Wait a moment and retry, or try another model.";
   }

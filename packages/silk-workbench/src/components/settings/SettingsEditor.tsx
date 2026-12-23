@@ -21,8 +21,10 @@ import { shouldUseDevSecretStore } from "../../services/secrets/devSecretStore";
 import {
   AI_API_KEY_PLACEHOLDERS,
   AI_DEFAULT_MODEL,
-  AI_MODEL_PRESETS,
   AI_PROVIDER_LABELS,
+  AI_SPEND_URLS,
+  findAiModel,
+  getAiModelEndDate,
   resolveAiModelForProvider,
 } from "../../services/settings/aiSettingsConstants";
 import {
@@ -31,6 +33,8 @@ import {
 import type { BuiltInSettingsCategory, SettingsCategory } from "../../services/settings/settingsConstants";
 import { SettingsService } from "../../services/settings/settingsService";
 import { useSettingsCategory } from "../../services/settings/useSettingsCategory";
+import { openExternalUrl } from "../../platform/openExternalUrl";
+import AiModelSelect from "./AiModelSelect";
 import "./SettingsEditor.css";
 
 const SETTINGS_CATEGORY_MESSAGE_KEYS = {
@@ -117,24 +121,6 @@ function AppearanceSettings() {
             </option>
           ))}
         </select>
-      </SettingRow>
-      <SettingRow
-        title={t("settings.appearance.uiFontSize")}
-        description={t("settings.appearance.uiFontSizeDescription")}
-      >
-        <input
-          className="settings-control settings-control--number"
-          type="number"
-          min={10}
-          max={20}
-          value={configuration["workbench.fontSize"]}
-          onChange={(event) =>
-            ConfigurationService.updateValue(
-              "workbench.fontSize",
-              Number(event.target.value),
-            )
-          }
-        />
       </SettingRow>
     </section>
   );
@@ -679,7 +665,9 @@ function AiSettings({
   const configuration = useConfiguration();
   const { t } = useI18n();
   const provider = configuration["ai.provider"];
-  const modelOptions = AI_MODEL_PRESETS[provider];
+  const freeTierModel = findAiModel(provider, configuration["ai.model"])?.freeTier ?? false;
+  const modelEndDate = getAiModelEndDate(provider, configuration["ai.model"]);
+  const spendUrl = AI_SPEND_URLS[provider];
   const hasStoredKey = useAiHasApiKey(provider);
   const [draftKey, setDraftKey] = useState("");
   const [keyBusy, setKeyBusy] = useState(false);
@@ -834,19 +822,35 @@ function AiSettings({
             }
           />
         ) : (
-          <select
-            className="settings-control"
-            value={configuration["ai.model"]}
-            onChange={(event) =>
-              ConfigurationService.updateValue("ai.model", event.target.value)
-            }
-          >
-            {modelOptions.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
-          </select>
+          <div>
+            <AiModelSelect
+              provider={provider}
+              value={configuration["ai.model"]}
+              onChange={(model) =>
+                ConfigurationService.updateValue("ai.model", model)
+              }
+            />
+            {modelEndDate ? (
+              <p className="ai-model-note">
+                {t("settings.ai.modelEnding").replace("{date}", modelEndDate)}
+              </p>
+            ) : null}
+            <p className="ai-model-note">
+              {freeTierModel
+                ? t("settings.ai.modelFreeTierNote")
+                : t("settings.ai.modelPaidNote")}{" "}
+              {spendUrl ? (
+                <button
+                  type="button"
+                  className="ai-model-note__link"
+                  title={spendUrl}
+                  onClick={() => void openExternalUrl(spendUrl)}
+                >
+                  {t("settings.ai.spendLink")}
+                </button>
+              ) : null}
+            </p>
+          </div>
         )}
       </SettingRow>
       {provider === "custom" ? (

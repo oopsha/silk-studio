@@ -5,6 +5,8 @@ export type AiConnectionContext = {
   dialectLabel?: string;
   catalog?: string;
   defaultSchema?: string;
+  /** The latest failed connection attempt, possibly of another profile than the one above. */
+  connectError?: { profileName: string; dialectLabel: string; message: string };
 };
 
 export type AiContextHostAdapter = {

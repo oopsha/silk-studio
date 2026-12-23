@@ -199,6 +199,8 @@ html.silk-explorer-dragging * {
   min-width: 0;
   padding: 0 4px;
   overflow: hidden;
+  /* Connection names are buttons, whose default font size differs per OS (smaller on macOS). */
+  font: inherit;
   color: inherit;
   text-align: left;
   text-overflow: ellipsis;

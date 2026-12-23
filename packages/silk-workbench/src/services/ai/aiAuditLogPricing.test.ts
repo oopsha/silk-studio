@@ -13,10 +13,17 @@ describe("resolveAiModelPricing", () => {
     });
   });
 
+  it("takes listed models from the catalog", () => {
+    expect(resolveAiModelPricing("anthropic", "claude-opus-5-6")).toEqual({
+      inputPerMillionUsd: 4,
+      outputPerMillionUsd: 20,
+    });
+  });
+
   it("falls back to provider default for unknown models", () => {
     expect(resolveAiModelPricing("gemini", "models/unknown-flash")).toEqual({
-      inputPerMillionUsd: 0.3,
-      outputPerMillionUsd: 2.5,
+      inputPerMillionUsd: 1.5,
+      outputPerMillionUsd: 7.5,
     });
   });
 });

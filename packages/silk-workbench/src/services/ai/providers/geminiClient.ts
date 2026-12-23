@@ -21,6 +21,8 @@ import type {
 } from "../aiToolTypes";
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
+/** Marks ids made here because the response had none; Gemini must not receive them. */
+const LOCAL_CALL_ID_PREFIX = "gemini-tool-";
 
 function isAbortError(error: unknown): boolean {
   return (
@@ -88,6 +90,10 @@ function toGeminiContents(messages: AiWireMessage[]) {
     }
 
     if (message.role === "assistant") {
+      if (message.providerContent?.length) {
+        contents.push({ role: "model", parts: message.providerContent });
+        continue;
+      }
       const parts: unknown[] = [];
       if (message.content.trim()) {
         parts.push({ text: message.content });
@@ -130,6 +136,9 @@ function toGeminiContents(messages: AiWireMessage[]) {
     }
     const part = {
       functionResponse: {
+        ...(message.toolCallId.startsWith(LOCAL_CALL_ID_PREFIX)
+          ? {}
+          : { id: message.toolCallId }),
         name: message.name,
         response:
           args && typeof args === "object"
@@ -156,6 +165,20 @@ function toGeminiContents(messages: AiWireMessage[]) {
   return contents;
 }
 
+/** Thinking tokens are reported apart from the answer but billed as output. */
+function sumOutputTokens(usage: {
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+}): number | undefined {
+  if (
+    usage.candidatesTokenCount === undefined &&
+    usage.thoughtsTokenCount === undefined
+  ) {
+    return undefined;
+  }
+  return (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0);
+}
+
 function readThoughtSignature(part: object): string | undefined {
   const record = part as {
     thoughtSignature?: unknown;
@@ -174,13 +197,15 @@ function parseGeminiToolCalls(
   for (const part of parts) {
     if (!part || typeof part !== "object") continue;
     const functionCall = (
-      part as { functionCall?: { name?: string; args?: unknown } }
+      part as { functionCall?: { id?: string; name?: string; args?: unknown } }
     ).functionCall;
     if (!functionCall?.name) continue;
     index += 1;
     const thoughtSignature = readThoughtSignature(part);
     calls.push({
-      id: `gemini-tool-${index}-${functionCall.name}`,
+      id:
+        functionCall.id ||
+        `${LOCAL_CALL_ID_PREFIX}${index}-${functionCall.name}`,
       name: functionCall.name,
       arguments: JSON.stringify(functionCall.args ?? {}),
       ...(thoughtSignature ? { thoughtSignature } : {}),
@@ -273,6 +298,7 @@ async function completeGemini(
     usageMetadata?: {
       promptTokenCount?: number;
       candidatesTokenCount?: number;
+      thoughtsTokenCount?: number;
     };
   };
   try {
@@ -295,10 +321,11 @@ async function completeGemini(
   return {
     text,
     toolCalls,
+    providerContent: parts.length > 0 ? parts : undefined,
     usage: parsed.usageMetadata
       ? {
           inputTokens: parsed.usageMetadata.promptTokenCount,
-          outputTokens: parsed.usageMetadata.candidatesTokenCount,
+          outputTokens: sumOutputTokens(parsed.usageMetadata),
         }
       : undefined,
   };
@@ -391,6 +418,7 @@ async function* streamGemini(
       usageMetadata?: {
         promptTokenCount?: number;
         candidatesTokenCount?: number;
+      thoughtsTokenCount?: number;
       };
     };
     try {
@@ -408,7 +436,7 @@ async function* streamGemini(
     if (parsed.usageMetadata) {
       usage = {
         inputTokens: parsed.usageMetadata.promptTokenCount,
-        outputTokens: parsed.usageMetadata.candidatesTokenCount,
+        outputTokens: sumOutputTokens(parsed.usageMetadata),
       };
     }
   }
@@ -417,7 +445,7 @@ async function* streamGemini(
 }
 
 async function testGemini(request: AiTestConnectionRequest): Promise<void> {
-  const model = normalizeGeminiModelId(request.model) || "gemini-3.5-flash";
+  const model = normalizeGeminiModelId(request.model) || "gemini-helium";
 
   let meta;
   try {

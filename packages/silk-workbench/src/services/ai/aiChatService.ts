@@ -21,6 +21,7 @@ const MAX_TOOL_ROUNDS = 6;
 
 type AiChatListener = () => void;
 type FocusListener = () => void;
+type InsertDraftListener = (text: string) => void;
 
 function createId(): string {
   return crypto.randomUUID();
@@ -44,6 +45,8 @@ function parsePersistedMessages(raw: string | null): AiChatUiMessage[] {
       .map((item) => ({
         ...item,
         status: item.status === "error" ? "error" : "done",
+        at: typeof item.at === "number" ? item.at : undefined,
+        model: typeof item.model === "string" ? item.model : undefined,
       }));
   } catch {
     return [];
@@ -102,6 +105,7 @@ class AiChatServiceImpl {
   private abortController: AbortController | null = null;
   private readonly listeners = new Set<AiChatListener>();
   private readonly focusListeners = new Set<FocusListener>();
+  private readonly insertDraftListeners = new Set<InsertDraftListener>();
 
   constructor() {
     // The file is the source of truth; it only replaces the session while nothing new happened yet.
@@ -136,6 +140,18 @@ class AiChatServiceImpl {
     }
   }
 
+  onDidRequestInsertDraft(listener: InsertDraftListener): () => void {
+    this.insertDraftListeners.add(listener);
+    return () => this.insertDraftListeners.delete(listener);
+  }
+
+  /** Puts text into the chat input at the cursor, without sending it. */
+  insertIntoDraft(text: string): void {
+    for (const listener of this.insertDraftListeners) {
+      listener(text);
+    }
+  }
+
   clearSession(): void {
     this.cancel();
     this.messages = [];
@@ -161,6 +177,7 @@ class AiChatServiceImpl {
         role: "assistant",
         content: text,
         status: "done",
+        at: Date.now(),
       },
     ];
     persistMessages(this.messages);
@@ -192,7 +209,22 @@ class AiChatServiceImpl {
     await this.sendMessage(text);
   }
 
-  async sendMessage(text: string): Promise<void> {
+  /** Asks the question behind the last answer again and replaces that answer. */
+  async regenerateLastAnswer(): Promise<void> {
+    const question = this.messages[this.messages.length - 2];
+    const answer = this.messages[this.messages.length - 1];
+    if (answer?.role !== "assistant" || question?.role !== "user") return;
+    await this.sendMessage(question.content, { replaceFromId: question.id });
+  }
+
+  /**
+   * With `replaceFromId`, the new message takes the place of that one and everything after it is
+   * dropped (edited question, regenerated answer).
+   */
+  async sendMessage(
+    text: string,
+    options: { replaceFromId?: string } = {},
+  ): Promise<void> {
     const content = text.trim();
     if (!content || this.streaming) return;
 
@@ -208,15 +240,23 @@ class AiChatServiceImpl {
       role: "user",
       content,
       status: "done",
+      at: Date.now(),
     };
     const assistantMessage: AiChatUiMessage = {
       id: createId(),
       role: "assistant",
       content: "",
       status: "streaming",
+      provider: ConfigurationService.getValue("ai.provider"),
+      model: ConfigurationService.getValue("ai.model").trim(),
     };
 
-    this.messages = [...this.messages, userMessage, assistantMessage];
+    const replaceIndex = this.messages.findIndex(
+      (message) => message.id === options.replaceFromId,
+    );
+    const kept =
+      replaceIndex >= 0 ? this.messages.slice(0, replaceIndex) : this.messages;
+    this.messages = [...kept, userMessage, assistantMessage];
     this.streaming = true;
     this.error = null;
     this.fireDidChange();
@@ -294,6 +334,7 @@ class AiChatServiceImpl {
               role: "assistant",
               content: turn.text,
               toolCalls: turn.toolCalls,
+              providerContent: turn.providerContent,
             });
 
             for (const call of turn.toolCalls) {
@@ -404,6 +445,9 @@ class AiChatServiceImpl {
         this.abortController = null;
       }
       this.streaming = false;
+      this.messages = this.messages.map((message) =>
+        message.id === assistantMessage.id ? { ...message, at: Date.now() } : message,
+      );
       persistMessages(this.messages);
       this.fireDidChange();
     }

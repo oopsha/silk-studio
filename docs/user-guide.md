@@ -165,7 +165,7 @@ Silk's AI chat is **bring-your-own-key**: you connect your own account with a su
 
 1. Open **Settings** (`Ctrl+,`) → **AI**, and turn it on.
 2. Pick a **Provider** — Gemini, OpenAI, Anthropic, or **Custom** (any OpenAI-API-compatible endpoint, with its own Base URL field).
-3. Pick a **Model** from the preset list (or type one, for Custom).
+3. Pick a **Model** from the list (or type one, for Custom). Older models are under **More models**, and each model is marked **Free tier** or **Paid**. Keys with billing are charged from the first request, even on free-tier models. The link below the model opens the provider's page with your actual spending and limits.
 4. Paste your **API key** and click Save. **Test Connection** confirms it works before you rely on it.
 
 Your key is stored the same way connection passwords are, never in plain settings files: in an encrypted file in the app data folder on macOS, and in Windows Credential Manager on Windows. The macOS file protects less than Keychain does: programs running under your account can recover its contents.
@@ -173,9 +173,11 @@ Your key is stored the same way connection passwords are, never in plain setting
 ### Using it
 
 - Open the panel with **Ctrl+Shift+A**, or from the sidebar.
+- Hover over a message to see its time and icons: **Edit** and **Copy** for your questions, **Copy** for answers, and **Regenerate** for the last answer. Sending an edited question removes the conversation after it.
+- Drag a connection, database, schema, object, or search result onto the chat panel to put it in the input, for example `[table: connection name / HR.EMPLOYEES]`. Type your question after it and the assistant looks up exactly that item.
 - There is a single ongoing conversation; **New AI Chat** clears it (no undo). History persists across restarts.
-- What the assistant sees is controlled by four toggles in Settings → AI: **Include schema context** (a summary of what you've browsed in the Explorer), **Include editor selection** (the active tab's selected text, or the whole buffer if nothing's selected), **Include query history**, and **Include open PL/SQL dependencies** (source/dependencies/columns for any PL/SQL object tab you have open).
-- The assistant can look up object source, DDL, dependencies, and columns, and open an object's editor tab for you — but it **cannot run queries or write to the database on its own**. When it proposes SQL, it appears as a code block with **Review**, **Copy**, and (if you've turned on **Allow SQL Execution** in Settings → AI) an **Execute…** button that opens a confirmation dialog before anything actually runs.
+- What the assistant sees is controlled by four toggles in Settings → AI: **Include schema context** (a summary of what you've browsed in the Explorer), **Include editor selection** (the active tab's selected text, or the whole buffer if nothing's selected), **Include query history**, and **Include open PL/SQL dependencies** (source/dependencies/columns for any PL/SQL object tab you have open). If a connection has just failed, its error message (which can contain the server address) is sent too, so you can ask what went wrong.
+- The assistant can find objects by part of their name or comment, look up object source, DDL, dependencies, columns, and table structure (constraints, indexes, foreign keys, triggers), and open an object's editor tab for you — but it **cannot run queries or write to the database on its own**. When it proposes SQL, it appears as a code block with **Review**, **Copy**, and (if you've turned on **Allow SQL Execution** in Settings → AI) an **Execute…** button that opens a confirmation dialog before anything actually runs.
 
 ### AI Call Log
 
@@ -185,7 +187,7 @@ Your key is stored the same way connection passwords are, never in plain setting
 
 Open Settings with **Ctrl+,**:
 
-- **Appearance** — language, color theme, UI font size.
+- **Appearance** — language, color theme.
 - **Editor** — font size, tab size, line numbers, minimap, sticky scroll, word wrap.
 - **Database** — query timeout, autocommit, **read-only mode**, Explorer preload behavior, and bind-parameter placeholder style. Read-only mode is a single switch covering every connection at once: it blocks any write statement (`INSERT`/`UPDATE`/`DELETE`/DDL/etc., checked at the moment you try to run it, not just when saving), Explorer's Rename/Drop actions, saving query-result grid edits, PL/SQL save/compile, and AI-proposed SQL execution — `SELECT`/read-only statements and Explain still work normally.
 - **Query Result** — max rows, row height, column filters, and related grid behavior.

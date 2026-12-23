@@ -14,6 +14,7 @@ import {
   type ExplorerObjectRef,
 } from "../../services/connection/explorerObjectActions";
 import type { ExplorerObjectSearchPick } from "../../services/connection/explorerSearchItems";
+import { formatChatReference } from "../../services/dnd/chatDrop";
 import {
   beginExplorerObjectPointerDrag,
   shouldSuppressExplorerObjectClick,
@@ -246,6 +247,11 @@ function SearchExplorer() {
                       profileId: pick.profileId,
                       databaseName: pick.catalogName,
                     },
+                    chatReference: formatChatReference(
+                      pick.object.kind,
+                      pick.profileId,
+                      qualified,
+                    ),
                     label: qualified,
                     pointerId: event.pointerId,
                     clientX: event.clientX,

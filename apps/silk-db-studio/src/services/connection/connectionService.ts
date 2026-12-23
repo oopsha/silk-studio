@@ -75,6 +75,7 @@ class ConnectionServiceImpl {
   private state: ConnectionState = INITIAL_STATE;
   private readonly listeners = new Set<ConnectionListener>();
   private initPromise: Promise<void> | null = null;
+  private failedProfileId: string | null = null;
   private readonly reconnectPromises = new Map<string, Promise<void>>();
 
   getState(): ConnectionState {
@@ -83,6 +84,15 @@ class ConnectionServiceImpl {
 
   getProfile(profileId: string): ConnectionProfile | undefined {
     return this.state.profiles.find((profile) => profile.id === profileId);
+  }
+
+  /** The connect failure the Explorer is showing; cleared by the next connect or disconnect. */
+  getConnectError(): { profile: ConnectionProfile; message: string } | null {
+    const message = this.state.errorMessage;
+    const profile = this.failedProfileId
+      ? this.getProfile(this.failedProfileId)
+      : undefined;
+    return message && profile ? { profile, message } : null;
   }
 
   getActiveProfile(): ConnectionProfile | undefined {
@@ -503,6 +513,7 @@ class ConnectionServiceImpl {
         await closeSshTunnel(profileId).catch(() => {});
       }
       const message = reportError(error, "connection.connect", "Failed to connect.");
+      this.failedProfileId = profileId;
       const stillConnected = this.state.connectedProfileIds.filter(
         (id) => id !== profileId,
       );

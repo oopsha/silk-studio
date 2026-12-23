@@ -4,10 +4,14 @@
  * Windows WebView2 — see that module's doc comment for why.
  */
 
+import { dropIntoChat, updateChatDropHover } from "./chatDrop";
+
 export type ProfileDropPosition = "before" | "after";
 
 type ActiveDrag = {
   profileId: string;
+  /** What a drop on the AI chat panel puts into the question. */
+  chatReference: string | undefined;
   label: string;
   pointerId: number;
   startX: number;
@@ -57,6 +61,7 @@ function clearHoverMark(drag: ActiveDrag): void {
 function clearDrag(): void {
   if (!activeDrag) return;
   clearHoverMark(activeDrag);
+  updateChatDropHover(null);
   removeGhost(activeDrag.ghost);
   document.documentElement.classList.remove("silk-explorer-dragging");
   activeDrag = null;
@@ -97,6 +102,7 @@ function onPointerMove(event: PointerEvent): void {
   positionGhost(activeDrag.ghost, event.clientX, event.clientY);
 
   const drag = activeDrag;
+  if (drag.chatReference) updateChatDropHover(event);
   const target = resolveDropTarget(event.clientX, event.clientY);
   if (!target || target.profileId === drag.profileId) {
     clearHoverMark(drag);
@@ -112,6 +118,13 @@ function onPointerMove(event: PointerEvent): void {
   }
 }
 
+/** A click caused by the drag itself comes right after pointerup; later ones are real clicks. */
+function resetClickSuppressionSoon(): void {
+  setTimeout(() => {
+    suppressNextClick = false;
+  }, 0);
+}
+
 function onPointerUp(event: PointerEvent): void {
   if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
 
@@ -122,6 +135,8 @@ function onPointerUp(event: PointerEvent): void {
 
   clearDrag();
   detachListeners();
+  resetClickSuppressionSoon();
+  if (drag.active && dropIntoChat(drag.chatReference, event)) return;
 
   if (target && target.profileId !== drag.profileId) {
     drag.onDrop(target.profileId, target.position);
@@ -157,6 +172,7 @@ function detachListeners(): void {
  */
 export function beginProfileReorderDrag(input: {
   profileId: string;
+  chatReference?: string;
   label: string;
   pointerId: number;
   clientX: number;
@@ -166,6 +182,7 @@ export function beginProfileReorderDrag(input: {
   clearDrag();
   activeDrag = {
     profileId: input.profileId,
+    chatReference: input.chatReference,
     label: input.label,
     pointerId: input.pointerId,
     startX: input.clientX,

@@ -14,8 +14,4 @@ export function applyWorkbenchConfiguration(
   // `--color-*` tokens — index.html's static `<meta color-scheme>` only covers the very first
   // paint, so keep it in sync on every theme change (including live "system" OS-theme changes).
   root.style.colorScheme = effectiveTheme;
-  root.style.setProperty(
-    "--workbench-font-size",
-    `${configuration["workbench.fontSize"]}px`,
-  );
 }

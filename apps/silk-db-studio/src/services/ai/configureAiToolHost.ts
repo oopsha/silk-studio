@@ -5,17 +5,42 @@ import {
   SILK_USAGE_GUIDE_TOOL,
   getSilkUsageGuideText,
 } from "@silk-studio/workbench/services/ai/silkUsageGuide.ts";
-import { bridgeListColumns } from "../connection/connectionBridge";
+import {
+  bridgeFindObjectsByName,
+  bridgeGetTableComment,
+  bridgeListColumns,
+  bridgeListConstraints,
+  bridgeListForeignKeys,
+  bridgeListIndexes,
+  bridgeListReferences,
+  bridgeListTriggers,
+} from "../connection/connectionBridge";
 import { bridgeListObjectDependencies } from "../connection/connectionDependenciesBridge";
 import { bridgeFetchObjectDdl } from "../connection/connectionDdlBridge";
 import { ConnectionService } from "../connection/connectionService";
 import { EditorConnectionBindingService } from "../connection/editorConnectionBindingService";
 import { openObjectEditor } from "../connection/objectEditorService";
-import { bridgeFindObjectsByName } from "../connection/connectionBridge";
 
 const MAX_RESULT_CHARS = 14_000;
 const MAX_SOURCE_CHARS = 10_000;
 const MAX_COLUMNS = 80;
+const MAX_STRUCTURE_ITEMS = 40;
+const MAX_SEARCH_RESULTS = 60;
+/** The agent stops at this many rows per search (`DbDialect.FIND_OBJECTS_MAX_ROWS`). */
+const AGENT_SEARCH_ROW_CAP = 200;
+
+const SEARCHABLE_KINDS: readonly MetadataObjectKind[] = [
+  "table",
+  "view",
+  "procedure",
+  "function",
+  "package",
+  "trigger",
+  "index",
+  "sequence",
+  "synonym",
+  "type",
+];
 
 function truncate(value: string, maxChars: number): string {
   if (value.length <= maxChars) return value;
@@ -104,6 +129,74 @@ function requireString(
 function resolveCatalogNameFromArgs(args: Record<string, unknown>): string | undefined {
   const catalogName = typeof args.catalogName === "string" ? args.catalogName.trim() : "";
   return catalogName || undefined;
+}
+
+/** Unknown kinds are an error, not ignored: dropping them would silently widen the search. */
+function resolveSearchKinds(value: unknown): MetadataObjectKind[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  const kinds = Array.isArray(value) ? value : [value];
+  for (const kind of kinds) {
+    if (!SEARCHABLE_KINDS.includes(kind as MetadataObjectKind)) {
+      throw new Error(`kinds must be any of ${SEARCHABLE_KINDS.join("|")}`);
+    }
+  }
+  return kinds.length > 0 ? (kinds as MetadataObjectKind[]) : undefined;
+}
+
+/**
+ * Reads each part on its own, so one the database or the user's privileges don't allow is
+ * reported as unavailable instead of failing (or passing for "none") the whole lookup.
+ */
+async function readTableStructure(
+  profileId: string,
+  schema: string,
+  table: string,
+  catalogName: string | undefined,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const target = [profileId, schema, table, catalogName] as const;
+  const readers: Record<string, () => Promise<unknown[]>> = {
+    constraints: async () => (await bridgeListConstraints(...target)).constraints,
+    indexes: async () => (await bridgeListIndexes(...target)).indexes,
+    foreignKeys: async () => (await bridgeListForeignKeys(...target)).foreignKeys,
+    referencedBy: async () => (await bridgeListReferences(...target)).references,
+    triggers: async () => (await bridgeListTriggers(...target)).triggers,
+    comment: async () => {
+      const { comment } = await bridgeGetTableComment(...target);
+      return comment ? [comment] : [];
+    },
+  };
+  const structure: Record<string, unknown> = {};
+  const omitted: Record<string, number> = {};
+  const unavailable: Record<string, string> = {};
+  let foundAnything = false;
+  for (const [part, read] of Object.entries(readers)) {
+    if (signal?.aborted) throw new Error("Cancelled.");
+    try {
+      const items = await read();
+      if (items.length > 0) foundAnything = true;
+      if (part === "comment") {
+        if (items.length > 0) structure.comment = items[0];
+        continue;
+      }
+      structure[part] = items.slice(0, MAX_STRUCTURE_ITEMS);
+      if (items.length > MAX_STRUCTURE_ITEMS) {
+        omitted[part] = items.length - MAX_STRUCTURE_ITEMS;
+      }
+    } catch (error) {
+      unavailable[part] = truncate(
+        error instanceof Error ? error.message : String(error),
+        200,
+      );
+    }
+  }
+  if (Object.keys(omitted).length > 0) structure.omitted = omitted;
+  if (Object.keys(unavailable).length > 0) structure.unavailable = unavailable;
+  if (!foundAnything) {
+    structure.note =
+      "Nothing was found. The table may have none of these, or the connection, schema or table name may be wrong — check with get_table_columns before saying it has none.";
+  }
+  return structure;
 }
 
 async function executeTool(
@@ -223,6 +316,86 @@ async function executeTool(
               result.columns.length > MAX_COLUMNS
                 ? result.columns.length - MAX_COLUMNS
                 : 0,
+          }),
+          MAX_RESULT_CHARS,
+        );
+      }
+      case "get_table_structure": {
+        const profileId = resolveProfileIdFromArgs(args);
+        const schema = requireString(args, "schema");
+        const table = requireString(args, "table");
+        const structure = await readTableStructure(
+          profileId,
+          schema,
+          table,
+          resolveCatalogNameFromArgs(args),
+          signal,
+        );
+        return truncate(
+          JSON.stringify({ schema, table, ...structure }),
+          MAX_RESULT_CHARS,
+        );
+      }
+      case "search_objects": {
+        const text = requireString(args, "text");
+        if (text.length < 2) {
+          throw new Error("text must be at least 2 characters.");
+        }
+        const kinds = resolveSearchKinds(args.kinds);
+        const connected = ConnectionService.getConnectedProfiles();
+        const onlyId =
+          typeof args.connectionName === "string" && args.connectionName.trim()
+            ? resolveProfileIdFromArgs(args)
+            : null;
+        const profiles = onlyId
+          ? connected.filter((profile) => profile.id === onlyId)
+          : connected;
+        if (profiles.length === 0) {
+          throw new Error("Connect a database profile before using DB tools.");
+        }
+        const incompleteConnections: string[] = [];
+        const found = await Promise.all(
+          profiles.map(async (profile) => {
+            try {
+              const result = await bridgeFindObjectsByName(profile.id, text, {
+                contains: true,
+                kinds,
+                includeSystemObjects: profile.showSystemObjects,
+              });
+              if (result.partial || result.objects.length >= AGENT_SEARCH_ROW_CAP) {
+                incompleteConnections.push(profile.name);
+              }
+              return result.objects.map((object) => ({
+                connectionName: profile.name,
+                ...object,
+                commentSnippet: object.commentSnippet
+                  ? truncate(object.commentSnippet, 120)
+                  : undefined,
+              }));
+            } catch {
+              incompleteConnections.push(profile.name);
+              return [];
+            }
+          }),
+        );
+        // Name matches first, closest (shortest) name on top; comment-only matches after them.
+        const needle = text.toLowerCase();
+        const rank = (name: string) =>
+          name.toLowerCase().includes(needle) ? name.length : Number.MAX_SAFE_INTEGER;
+        const matches = found
+          .flat()
+          .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+        return truncate(
+          JSON.stringify({
+            text,
+            omitted: Math.max(0, matches.length - MAX_SEARCH_RESULTS),
+            ...(incompleteConnections.length > 0
+              ? {
+                  incompleteConnections,
+                  note: "The search failed, timed out or hit its row limit on incompleteConnections, so objects there may be missing. Do not say an object does not exist; suggest a longer text or fewer kinds.",
+                }
+              : {}),
+            matches: matches.slice(0, MAX_SEARCH_RESULTS),
           }),
           MAX_RESULT_CHARS,
         );

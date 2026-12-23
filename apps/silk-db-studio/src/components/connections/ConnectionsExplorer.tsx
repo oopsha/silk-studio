@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
 import { useI18n } from "@silk-studio/workbench/platform/i18n/useI18n.ts";
 import { I18nService } from "@silk-studio/workbench/platform/i18n/i18nService.ts";
@@ -52,6 +58,7 @@ import {
   getConnectionDriver,
 } from "../../services/connection/connectionTypes";
 import ContextMenu from "../common/ContextMenu";
+import { formatChatReference } from "../../services/dnd/chatDrop";
 import {
   beginExplorerObjectPointerDrag,
   shouldSuppressExplorerObjectClick,
@@ -510,6 +517,23 @@ function ProfileTree({
 
   const profileExpanded = expanded[`profile:${profile.id}`] ?? false;
 
+  /** Schemas and databases can only be dropped on the AI chat. */
+  function beginNamespaceDrag(
+    event: ReactPointerEvent,
+    kind: "schema" | "database",
+    path: string,
+  ) {
+    if (event.button !== 0 || (event.target as Element).closest("button")) return;
+    beginExplorerObjectPointerDrag({
+      payload: null,
+      chatReference: formatChatReference(kind, profile.id, path),
+      label: path,
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+  }
+
   function renderSchemaEntry(
     entry: FilteredSchemaView,
     catalogName?: string,
@@ -594,6 +618,13 @@ function ProfileTree({
                 ? " connections-explorer__row--selected"
                 : ""
             }`}
+            onPointerDown={(event) =>
+              beginNamespaceDrag(
+                event,
+                isDatabaseNode ? "database" : "schema",
+                catalogName ? `${catalogName}.${schema.name}` : schema.name,
+              )
+            }
             onClick={selectSchema}
             onContextMenu={(event) => {
               event.preventDefault();
@@ -840,6 +871,7 @@ function ProfileTree({
             if (event.button !== 0) return;
             beginProfileReorderDrag({
               profileId: profile.id,
+              chatReference: formatChatReference("connection", profile.id),
               label: profile.name,
               pointerId: event.pointerId,
               clientX: event.clientX,
@@ -1092,6 +1124,9 @@ function ProfileTree({
                   >
                     <div
                       className="connections-explorer__row"
+                      onPointerDown={(event) =>
+                        beginNamespaceDrag(event, "database", catalog.name)
+                      }
                       onContextMenu={(event) => {
                         event.preventDefault();
                         onOpenContextMenu({
@@ -1423,6 +1458,7 @@ function ObjectGroup({
                         profileId,
                         databaseName,
                       },
+                      chatReference: formatChatReference(item.kind, profileId, qualified),
                       label: qualified,
                       pointerId: event.pointerId,
                       clientX: event.clientX,

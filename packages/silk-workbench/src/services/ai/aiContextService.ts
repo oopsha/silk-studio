@@ -1,5 +1,6 @@
 import { EditorService } from "@silk-studio/editor/services/editor/editorServiceFacade.ts";
 import { ConfigurationService } from "../../platform/configuration/configurationService";
+import { redactSecrets } from "../diagnostics/redactSecrets";
 import { AiContextHost } from "./aiContextHost";
 
 const LIMITS = {
@@ -9,6 +10,7 @@ const LIMITS = {
   historyChars: 4_000,
   historyEntries: 8,
   plsqlChars: 8_000,
+  connectErrorChars: 1_500,
 } as const;
 
 const BASE_SYSTEM_PROMPT = [
@@ -19,10 +21,12 @@ const BASE_SYSTEM_PROMPT = [
   "When proposing SQL, put it in a fenced code block with language tag sql.",
   "When open PL/SQL dependency or column metadata is provided, treat it as factual DB metadata — do not invent references that are not listed.",
   "Compile-time dependencies may omit dynamic SQL (e.g. EXECUTE IMMEDIATE).",
-  "When database tools are available, use them to look up object source, dependencies, and columns instead of guessing.",
+  "When database tools are available, use them to look up object source, dependencies, columns, and table structure (keys, indexes, foreign keys, triggers) instead of guessing.",
   "If the user names a table/view but you don't know (or aren't sure) which schema it's in, call find_object_by_name first rather than guessing a schema. It searches every connected profile, not just the currently active one — each match includes a connectionName. If it returns more than one match (a different connection and/or schema each), ask the user which one they mean before doing anything else with it, rather than picking one yourself.",
-  "When more than one database profile is connected, always pass connectionName (from find_object_by_name's match, or the Explorer's connection label) to get_plsql_source/get_object_ddl/list_object_dependencies/get_table_columns/open_object_editor. Omitting it falls back to whichever connection happens to be active in the editor, which is frequently the wrong one when several are connected — do not omit it just because the user only named the object, not the connection.",
+  "If you only know part of a name or a description of the object, or it is not a table/view, call search_objects instead. When several results could be the one the user means, ask which one.",
+  "When more than one database profile is connected, always pass connectionName (from find_object_by_name's match, or the Explorer's connection label) to get_plsql_source/get_object_ddl/list_object_dependencies/get_table_columns/get_table_structure/open_object_editor. Omitting it falls back to whichever connection happens to be active in the editor, which is frequently the wrong one when several are connected — do not omit it just because the user only named the object, not the connection.",
   "On SQL Server connections, also pass catalogName (from find_object_by_name's match) to those same tools whenever it's present. SQL Server has one dbo schema per database, so without catalogName the tool may target the wrong database and silently return nothing (e.g. an empty column list) even though the object exists — this is not the same failure as a wrong connectionName, and omitting catalogName is a common way to get a confusing empty result on SQL Server specifically.",
+  "Items the user dragged from the Explorer into the chat appear in square brackets: [connection: <connectionName> · <DBMS>], or [<kind>: <connectionName> / <schema>.<name>] for an object (the kind word may be in the user's language). On SQL Server the path starts with the catalogName (<catalogName>.<schema>.<name>); on MySQL/MariaDB a database is what the tools call schema. The item is already identified, so use those exact values as tool arguments without searching for it or asking which one is meant. If a tool reports that connection is not connected, ask the user to connect it.",
   "You cannot write to the database or compile objects via tools — only read metadata and source.",
   "When the user asks you to open an object's editor tab (a table, view, procedure, function, or package), call the open_object_editor tool for each one. This runs no query — it just opens the tab on its Properties view (columns/DDL from metadata already fetched). It does not populate the Data tab.",
   "After a plain 'open this tab' request, stop there — do not also propose SELECT blocks unless the user actually asked to see row data (words like 'data', 'rows', 'contents', or a follow-up asking to see what's inside). Opening a tab and viewing its rows are two different asks; don't bundle the second one in uninvited just because it's possible.",
@@ -82,6 +86,27 @@ function buildConnectionBlock(): string | null {
   return lines.join("\n");
 }
 
+function buildConnectErrorBlock(): string | null {
+  const connection = AiContextHost.getConnectionContext();
+  if (!connection) return null;
+  const error = connection.connectError;
+  if (!error) {
+    return [
+      "### Latest connection error",
+      "None: the app has no failed connection attempt on record right now, and the Explorer shows no connection error.",
+      "If the user says a connection fails or shows an error, first tell them that no connection error is present now, then ask them to try connecting again and ask once the error appears. Do not list possible causes unless they give the error text.",
+    ].join("\n");
+  }
+  return [
+    "### Latest connection error",
+    `Connecting to "${error.profileName}" (${error.dialectLabel}) failed. The user sees this error in the Explorer:`,
+    "```",
+    truncateText(redactSecrets(error.message), LIMITS.connectErrorChars),
+    "```",
+    "When the user asks why a connection fails, explain this specific error: its error code, the most likely cause for this host or service, and what to do. Do not answer with a generic checklist or ask for the error text.",
+  ].join("\n");
+}
+
 /**
  * Assemble the system message for an AI chat request based on settings flags.
  * Schema / history / PL/SQL deps come from the app host; selection from the editor.
@@ -105,6 +130,11 @@ export async function buildAiSystemPrompt(): Promise<string> {
   const connection = buildConnectionBlock();
   if (connection) {
     sections.push(connection);
+  }
+
+  const connectError = buildConnectErrorBlock();
+  if (connectError) {
+    sections.push(connectError);
   }
 
   const connectionMeta = AiContextHost.getConnectionContext();

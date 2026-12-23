@@ -7,7 +7,10 @@ import {
 import { applyWorkbenchConfiguration } from "./applyConfiguration";
 import { COLOR_THEMES } from "./colorThemes";
 import { loadConfiguration, saveConfiguration, syncConfigurationFile } from "./configurationStorage";
-import { resolveAiModelForProvider } from "../../services/settings/aiSettingsConstants";
+import {
+  getAiModelReplacement,
+  resolveAiModelForProvider,
+} from "../../services/settings/aiSettingsConstants";
 import { detectDefaultLocale, isLocaleId } from "../i18n/locale";
 
 type ConfigurationChangeListener = () => void;
@@ -15,6 +18,7 @@ type ConfigurationChangeListener = () => void;
 class ConfigurationServiceImpl {
   private values: WorkbenchConfiguration = { ...CONFIGURATION_DEFAULTS };
   private readonly listeners = new Set<ConfigurationChangeListener>();
+  private replacedAiModel: { from: string; to: string } | null = null;
 
   constructor() {
     this.restoreFromStorage();
@@ -23,6 +27,8 @@ class ConfigurationServiceImpl {
     syncConfigurationFile((stored) => {
       this.values = this.mergeAndValidate(stored);
       applyWorkbenchConfiguration(this.values);
+      // Store the replacement so the user is told about it only once.
+      if (this.replacedAiModel) saveConfiguration(this.values);
       this.fireDidChange();
     });
     // "system" resolves at apply-time (see applyWorkbenchConfiguration), so an OS-level flip
@@ -46,6 +52,11 @@ class ConfigurationServiceImpl {
 
   getAll(): Readonly<WorkbenchConfiguration> {
     return this.values;
+  }
+
+  /** Set when the saved AI model was shut down and replaced while loading the settings. */
+  getReplacedAiModel(): { from: string; to: string } | null {
+    return this.replacedAiModel;
   }
 
   /** Full settings export payload — safe to write to disk as-is (no secrets live here). */
@@ -101,6 +112,7 @@ class ConfigurationServiceImpl {
   private mergeAndValidate(
     stored: Partial<WorkbenchConfiguration> | null | undefined,
   ): WorkbenchConfiguration {
+    this.replacedAiModel = null;
     if (!stored) {
       return {
         ...CONFIGURATION_DEFAULTS,
@@ -127,12 +139,6 @@ class ConfigurationServiceImpl {
       values["workbench.colorTheme"] = CONFIGURATION_DEFAULTS["workbench.colorTheme"];
     }
 
-    values["workbench.fontSize"] = clampNumber(
-      values["workbench.fontSize"],
-      10,
-      20,
-      CONFIGURATION_DEFAULTS["workbench.fontSize"],
-    );
     values["editor.fontSize"] = clampNumber(
       values["editor.fontSize"],
       10,
@@ -255,10 +261,14 @@ class ConfigurationServiceImpl {
     if (typeof values["ai.model"] !== "string") {
       values["ai.model"] = CONFIGURATION_DEFAULTS["ai.model"];
     } else {
+      const savedModel = values["ai.model"].slice(0, 128);
       values["ai.model"] = resolveAiModelForProvider(
         values["ai.provider"],
-        values["ai.model"].slice(0, 128),
+        savedModel,
       );
+      if (getAiModelReplacement(values["ai.provider"], savedModel)) {
+        this.replacedAiModel = { from: savedModel, to: values["ai.model"] };
+      }
     }
     if (typeof values["ai.customBaseUrl"] !== "string") {
       values["ai.customBaseUrl"] =

@@ -34,6 +34,7 @@ export type AiWireMessage =
       role: "assistant";
       content: string;
       toolCalls?: AiToolCall[];
+      providerContent?: unknown[];
     }
   | {
       role: "tool";
@@ -55,6 +56,11 @@ export type AiChatTurnRequest = {
 export type AiChatTurnResult = {
   text: string;
   toolCalls?: AiToolCall[];
+  /**
+   * The provider's own content items of this turn. Reasoning models need them back unchanged
+   * (thinking blocks, reasoning items, thought signatures) together with the tool results.
+   */
+  providerContent?: unknown[];
   usage?: AiTokenUsage;
 };
 

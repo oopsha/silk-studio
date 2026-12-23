@@ -14,10 +14,8 @@ import {
 import type { AiChatTurnRequest, AiChatTurnResult, AiToolDefinition, AiWireMessage } from "./aiToolTypes";
 import { anthropicClient } from "./providers/anthropicClient";
 import { geminiClient } from "./providers/geminiClient";
-import {
-  customOpenAiClient,
-  openaiClient,
-} from "./providers/openaiCompatibleClient";
+import { customOpenAiClient } from "./providers/openaiCompatibleClient";
+import { openaiClient } from "./providers/openaiResponsesClient";
 
 const CLIENTS: Record<AiProviderId, AiProviderClient> = {
   gemini: geminiClient,

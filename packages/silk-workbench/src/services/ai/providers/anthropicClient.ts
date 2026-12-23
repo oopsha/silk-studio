@@ -20,6 +20,8 @@ import type {
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
+/** Thinking counts toward this limit, so it must leave room for the answer. */
+const MAX_OUTPUT_TOKENS = 16_000;
 
 function isAbortError(error: unknown): boolean {
   return (
@@ -69,6 +71,10 @@ function toAnthropicMessages(messages: AiWireMessage[]) {
     }
 
     if (message.role === "assistant") {
+      if (message.providerContent?.length) {
+        out.push({ role: "assistant", content: message.providerContent });
+        continue;
+      }
       const blocks: unknown[] = [];
       if (message.content.trim()) {
         blocks.push({ type: "text", text: message.content });
@@ -188,7 +194,7 @@ async function completeAnthropic(
 
   const body: Record<string, unknown> = {
     model,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS,
     messages,
   };
   if (system) {
@@ -254,6 +260,7 @@ async function completeAnthropic(
   return {
     text,
     toolCalls,
+    providerContent: Array.isArray(parsed.content) ? parsed.content : undefined,
     usage: parsed.usage
       ? {
           inputTokens: parsed.usage.input_tokens,
@@ -289,7 +296,7 @@ async function* streamAnthropic(
 
   const body: Record<string, unknown> = {
     model,
-    max_tokens: 1024,
+    max_tokens: MAX_OUTPUT_TOKENS,
     stream: true,
     messages: rest
       .filter(
