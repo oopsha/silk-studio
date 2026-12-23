@@ -124,6 +124,6 @@ start and every 2 h).
 - **Keys:** the updater uses the same `TAURI_SIGNING_PRIVATE_KEY` and public key as Silk DB Studio.
 - **Not notarized:** the bundle is ad hoc signed (`bundle.macOS.signingIdentity: "-"`), so users run `xattr -cr "/Applications/Silk Zip.app"` once after installing.
   The Finder menu is a Finder Sync extension; the user may have to enable it in System Settings → Login Items & Extensions.
-- **Local build:** `pnpm --filter @silk-studio/zip tauri:build:mac` with `TAURI_SIGNING_PRIVATE_KEY` set. It needs Homebrew
-  `libarchive pkg-config`, vcpkg `zlib-ng` and `LIBRARY_PATH` pointing at a directory that holds only `libzstd.a liblz4.a liblzma.a libb2.a`
-  (see the "Prepare native libraries" step of the workflow), or the app links the Homebrew `.dylib` files.
+- **Local build:** `pnpm --filter @silk-studio/zip tauri:build:mac` with `TAURI_SIGNING_PRIVATE_KEY` set. It needs
+  `pkg-config` and vcpkg `zlib-ng` and `libarchive`, with `VCPKG_ROOT` and `PKG_CONFIG_PATH` set as in the "Prepare native
+  libraries" step of the workflow.

@@ -20,14 +20,12 @@ jobs:
           git -C .local/vcpkg checkout af2c387aa62cf2d0909cd50f4049f2bee1ab682b
           .local/vcpkg/bootstrap-vcpkg.sh -disableMetrics
           if [ "$(uname -m)" = "arm64" ]; then TRIPLET=arm64-osx; else TRIPLET=x64-osx; fi
-          .local/vcpkg/vcpkg install "zlib-ng:${TRIPLET}" --disable-metrics
-      - run: brew install libarchive pkg-config
+          .local/vcpkg/vcpkg install "zlib-ng:${TRIPLET}" "libarchive[core,bzip2,lzma,lz4,zstd]:${TRIPLET}" --disable-metrics
+          echo "PKG_CONFIG_PATH=$PWD/.local/vcpkg/installed/${TRIPLET}/lib/pkgconfig" >> "$GITHUB_ENV"
+          command -v pkg-config || brew install pkgconf
       - name: Test archive engine
         run: |
           export VCPKG_ROOT="$PWD/.local/vcpkg"
-          export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig:${PKG_CONFIG_PATH}"
-          # libarchive.a links zstd, lz4 and friends from Homebrew's lib directory.
-          export LIBRARY_PATH="$(brew --prefix)/lib:${LIBRARY_PATH}"
           cargo test -p silk-archive
   windows:
     runs-on: windows-latest

@@ -29,7 +29,7 @@ jobs:
             target: aarch64-apple-darwin
             archs: arm64
             triplet: arm64-osx
-          # libarchive and the codec libraries are linked statically, so the Intel build needs Intel libraries.
+          # The archive libraries are linked statically, so the Intel build needs Intel libraries.
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             archs: x86_64
@@ -56,24 +56,19 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      # Same vcpkg revision as archive-engine.yml. Only zlib-ng comes from vcpkg; the 7-Zip SDK is vendored.
+      # Same vcpkg revision and ports as archive-engine.yml. Not from Homebrew: it has no ready-made Intel
+      # packages any more and compiled its own build tools for half an hour.
+      # vcpkg only builds static libraries here, so the app depends on no library outside the system.
       - name: Prepare native libraries
         run: |
-          brew install libarchive pkg-config
+          command -v pkg-config || brew install pkgconf
           git clone https://github.com/microsoft/vcpkg.git .local/vcpkg
           git -C .local/vcpkg checkout af2c387aa62cf2d0909cd50f4049f2bee1ab682b
           .local/vcpkg/bootstrap-vcpkg.sh -disableMetrics
-          .local/vcpkg/vcpkg install "zlib-ng:${{ matrix.triplet }}" --disable-metrics
-          # libarchive.a pulls in these codecs. A directory holding only the static libraries keeps the
-          # linker from picking the Homebrew .dylib files, so the app depends on no Homebrew path.
-          mkdir -p "$RUNNER_TEMP/staticlibs"
-          for lib in zstd lz4 lzma b2; do
-            ln -s "$(brew --prefix)/lib/lib$lib.a" "$RUNNER_TEMP/staticlibs/lib$lib.a"
-          done
+          .local/vcpkg/vcpkg install "zlib-ng:${{ matrix.triplet }}" "libarchive[core,bzip2,lzma,lz4,zstd]:${{ matrix.triplet }}" --disable-metrics
           {
             echo "VCPKG_ROOT=$PWD/.local/vcpkg"
-            echo "PKG_CONFIG_PATH=$(brew --prefix libarchive)/lib/pkgconfig"
-            echo "LIBRARY_PATH=$RUNNER_TEMP/staticlibs"
+            echo "PKG_CONFIG_PATH=$PWD/.local/vcpkg/installed/${{ matrix.triplet }}/lib/pkgconfig"
           } >> "$GITHUB_ENV"
 
       - name: Install frontend dependencies
