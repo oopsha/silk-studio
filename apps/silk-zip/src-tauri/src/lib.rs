@@ -1,5 +1,7 @@
 mod archive;
 mod clipboard;
+#[cfg(any(windows, test))]
+mod doc_icons;
 mod file_assoc;
 mod folder_picker;
 mod language;

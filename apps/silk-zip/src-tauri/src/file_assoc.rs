@@ -98,6 +98,14 @@ mod imp {
         }
     }
 
+    /// The type's own icon inside the program (a negative number is a resource id), or the app's icon.
+    fn icon_location(exe: &str, extension: &str) -> String {
+        match crate::doc_icons::doc_icon(extension) {
+            Some(id) => format!("\"{exe}\",-{id}"),
+            None => format!("\"{exe}\",0"),
+        }
+    }
+
     /// The name shown in "연결 프로그램" and the default apps settings. Without it Windows shows the
     /// file name of the program.
     fn display_name() -> &'static str {
@@ -115,7 +123,7 @@ mod imp {
         let stale = registered.iter().any(|extension| {
             let id = prog_id(extension);
             read(format!(r"{id}\Application"), "ApplicationName") != display_name()
-                || !read(format!(r"{id}\DefaultIcon"), "").contains(&exe)
+                || read(format!(r"{id}\DefaultIcon"), "") != icon_location(&exe, extension)
                 || read(format!(r"{id}\shell\open\command"), value) != command
         });
         if stale {
@@ -128,7 +136,7 @@ mod imp {
         let id = prog_id(extension);
         let (prog, _) = classes.create_subkey(&id)?;
         prog.set_value("", &format!("{} {}", extension.to_uppercase(), crate::language::pick("압축 파일", "Archive")))?;
-        prog.create_subkey("DefaultIcon")?.0.set_value("", &format!("\"{exe}\",0"))?;
+        prog.create_subkey("DefaultIcon")?.0.set_value("", &icon_location(exe, extension))?;
         // Recreated so that no value of the other kind of command stays behind.
         match prog.delete_subkey_all(r"shell\open\command") {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),

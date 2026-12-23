@@ -1,5 +1,5 @@
-// Draws the Finder icons of the archive types: `swift make.swift` in this folder writes <label>.icns.
-// Which type uses which icon is set in ../../Info.plist.
+// Draws the icons of the archive types: `swift make.swift` in this folder writes <label>.icns here
+// (used by ../../Info.plist) and ../../windows/doc-icons/<label>.ico (used by ../../src/doc_icons.rs).
 import AppKit
 
 let labels = ["ZIP", "7Z", "RAR", "TAR", "TGZ", "GZ", "BZ2", "XZ", "LZ", "LZMA", "LZH", "ISO", "ZPAQ"]
@@ -62,13 +62,13 @@ func drawPage(_ label: String) {
 /// The app's own mark (public/silk-zip-mark.svg), for sizes where a type's name cannot be read.
 func drawMark() {
     color(0x3994bc).setFill()
-    NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 1024, height: 1024), xRadius: 213, yRadius: 213).fill()
-    let font = NSFont(name: "Arial-BoldMT", size: 580)!
+    NSBezierPath(roundedRect: NSRect(x: 64, y: 64, width: 896, height: 896), xRadius: 187, yRadius: 187).fill()
+    let font = NSFont(name: "Arial-BoldMT", size: 490)!
     let text = NSAttributedString(string: "SZ", attributes: [.font: font, .foregroundColor: NSColor.white])
     text.draw(at: NSPoint(x: 512 - text.size().width / 2, y: 512 - font.capHeight / 2 + font.descender))
 }
 
-func png(_ label: String, _ pixels: Int) -> Data {
+func render(_ label: String, _ pixels: Int) -> NSBitmapImageRep {
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
@@ -80,7 +80,54 @@ func png(_ label: String, _ pixels: Int) -> Data {
         drawPage(label)
     }
     NSGraphicsContext.restoreGraphicsState()
-    return bitmap.representation(using: .png, properties: [:])!
+    return bitmap
+}
+
+func png(_ label: String, _ pixels: Int) -> Data {
+    render(label, pixels).representation(using: .png, properties: [:])!
+}
+
+extension Data {
+    mutating func add(_ value: Int, bytes: Int) {
+        for index in 0..<bytes { append(UInt8(value >> (8 * index) & 255)) }
+    }
+}
+
+/// One size of an .ico file as a 32-bit bitmap: rows bottom-up in BGRA, then an empty mask.
+func dib(_ label: String, _ pixels: Int) -> Data {
+    let bitmap = render(label, pixels)
+    var data = Data()
+    for (value, bytes) in [(40, 4), (pixels, 4), (pixels * 2, 4), (1, 2), (32, 2), (0, 4), (0, 4), (0, 4), (0, 4), (0, 4), (0, 4)] {
+        data.add(value, bytes: bytes)
+    }
+    for y in stride(from: pixels - 1, through: 0, by: -1) {
+        let row = bitmap.bitmapData! + y * bitmap.bytesPerRow
+        for x in 0..<pixels {
+            // The bitmap is premultiplied, an icon is not.
+            let alpha = Int(row[x * 4 + 3])
+            for channel in [2, 1, 0] {
+                data.add(alpha == 0 ? 0 : min(255, (Int(row[x * 4 + channel]) * 255 + alpha / 2) / alpha), bytes: 1)
+            }
+            data.add(alpha, bytes: 1)
+        }
+    }
+    data.append(Data(count: (pixels + 31) / 32 * 4 * pixels))
+    return data
+}
+
+func ico(_ label: String) -> Data {
+    let sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+    let images = sizes.map { $0 == 256 ? png(label, $0) : dib(label, $0) }
+    var data = Data()
+    for value in [0, 1, sizes.count] { data.add(value, bytes: 2) }
+    var offset = 6 + 16 * sizes.count
+    for (size, image) in zip(sizes, images) {
+        for (value, bytes) in [(size & 255, 1), (size & 255, 1), (0, 2), (1, 2), (32, 2), (image.count, 4), (offset, 4)] {
+            data.add(value, bytes: bytes)
+        }
+        offset += image.count
+    }
+    return images.reduce(data, +)
 }
 
 let files = FileManager.default
@@ -99,4 +146,5 @@ for label in labels {
     tool.waitUntilExit()
     try? files.removeItem(at: set)
     precondition(tool.terminationStatus == 0, "iconutil failed for \(label)")
+    try! ico(label).write(to: URL(fileURLWithPath: "../../windows/doc-icons/\(label.lowercased()).ico"))
 }
