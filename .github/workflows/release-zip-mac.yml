@@ -116,8 +116,9 @@ jobs:
           APP="target/${{ matrix.target }}/release/bundle/macos/Silk Zip.app"
           EXE="$APP/Contents/MacOS/silk-zip"
           EXT="$APP/Contents/PlugIns/SilkZipFinder.appex"
+          EXT_EXE="$EXT/Contents/MacOS/SilkZipFinder"
           test "$(lipo -archs "$EXE")" = "${{ matrix.archs }}"
-          test "$(lipo -archs "$EXT")" = "${{ matrix.archs }}"
+          test "$(lipo -archs "$EXT_EXE")" = "${{ matrix.archs }}"
           if otool -L "$EXE" | grep -i -E 'homebrew|/usr/local/(opt|lib)'; then
             echo "The app links a Homebrew library"; exit 1
           fi
