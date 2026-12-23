@@ -5,7 +5,7 @@
 # Required secrets: TAURI_SIGNING_PRIVATE_KEY (+ TAURI_SIGNING_PRIVATE_KEY_PASSWORD if it has one).
 # The app is not notarized (no Apple certificate yet): the bundle is ad hoc signed by Tauri.
 #
-# After the draft is published, zip-updater-feed.yml copies its latest.json to the fixed feed release.
+# After the draft is published, release-zip-feed.yml copies its latest.json to the fixed feed release.
 # See docs/release.md ("Silk Zip for macOS").
 
 name: Silk Zip macOS release
@@ -102,7 +102,14 @@ jobs:
           releaseBody: |
             ## Silk Zip (macOS) ${{ github.ref_name }}
 
-            Not notarized yet: on the first start, right-click the app and choose Open.
+            Apple Silicon: `aarch64.dmg` · Intel: `x64.dmg`
+
+            Not notarized yet: after moving the app to Applications, run this once in Terminal, then open it:
+
+            ```
+            xattr -cr "/Applications/Silk Zip.app"
+            ```
+
             In-app updates: Manage → **Check for Updates…**
           releaseDraft: true
           prerelease: false

@@ -119,8 +119,10 @@ start and every 2 h).
 - **Publish the draft:** [`release-zip-feed.yml`](../.github/workflows/release-zip-feed.yml) then copies `latest.json` to the
   fixed `zip-updater` release, which is the address the app reads, and hands the "Latest" mark back to the newest Silk DB Studio
   release (its updater reads `releases/latest`). Publish the Silk Zip release only after both arch builds finished.
+  **Untick "Set as the latest release"** (or `gh release edit zip-vX.Y.Z --draft=false --latest=false`): both apps share the signing
+  key, so while a Silk Zip release is "Latest", Silk DB Studio would offer it as its own update.
 - **Keys:** the updater uses the same `TAURI_SIGNING_PRIVATE_KEY` and public key as Silk DB Studio.
-- **Not notarized:** the bundle is ad hoc signed (`bundle.macOS.signingIdentity: "-"`), so users open it once with right-click → Open.
+- **Not notarized:** the bundle is ad hoc signed (`bundle.macOS.signingIdentity: "-"`), so users run `xattr -cr "/Applications/Silk Zip.app"` once after installing.
   The Finder menu is a Finder Sync extension; the user may have to enable it in System Settings → Login Items & Extensions.
 - **Local build:** `pnpm --filter @silk-studio/zip tauri:build:mac` with `TAURI_SIGNING_PRIVATE_KEY` set. It needs Homebrew
   `libarchive pkg-config`, vcpkg `zlib-ng` and `LIBRARY_PATH` pointing at a directory that holds only `libzstd.a liblz4.a liblzma.a libb2.a`
