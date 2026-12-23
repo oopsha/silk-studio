@@ -252,6 +252,11 @@ export const EN: Record<string, string> = {
 
   // Settings and file associations
   "파일 연결": "File Associations",
+  "선택한 형식을 더블클릭하면 Silk Zip으로 열리도록 기본 앱으로 지정합니다. macOS가 형식마다 확인 창을 띄우면 Silk Zip 사용을 선택하세요.": "Makes Silk Zip the default app, so double-clicking the selected types opens them here. When macOS asks to confirm each type, choose Silk Zip.",
+  "기본 앱으로 지정": "Set as Default",
+  "바뀌지 않은 형식: {0}": "Not changed: {0}",
+  "기본 앱으로 지정했습니다.": "Silk Zip is now the default app.",
+  "다른 앱으로 되돌리거나 지정되지 않을 때는 Finder에서 파일을 선택하고 파일 > 정보 가져오기 > 다음으로 열기에서 앱을 고른 뒤 \"모두 변경...\"을 누르세요.": "To go back to another app, or if this does not work, select a file in Finder, choose File > Get Info > Open with, pick the app and click \"Change All...\".",
   "이 운영체제에서는 시스템 설정에서 기본 앱을 지정하세요.": "On this operating system, choose the default app in the system settings.",
   "파일 연결을 저장했습니다.": "File associations saved.",
   "선택한 형식을 Silk Zip으로 열도록 등록합니다. 다른 앱이 이미 기본 앱인 형식은 Windows 정책상 직접 바꿀 수 없으니, 등록 후": "Registers the selected types to open with Silk Zip. Windows does not let an app replace another default, so after registering, choose Silk Zip in",

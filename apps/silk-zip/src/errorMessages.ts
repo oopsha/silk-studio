@@ -172,6 +172,7 @@ const MESSAGES: Record<string, string> = {
   "최대 100만 개 항목까지 추가할 수 있습니다.": "Up to 1,000,000 items can be added.",
   "일반 파일과 폴더만 추가할 수 있습니다.": "Only regular files and folders can be added.",
   "추가할 항목을 읽지 못했습니다.": "Could not read the items to add.",
+  "설치된 앱에서만 기본 앱으로 지정할 수 있습니다.": "Only the installed app can be made the default app.",
   "파일 연결을 저장하지 못했습니다: {}": "Could not save the file associations: {}",
   "Windows 설정을 열지 못했습니다.": "Could not open Windows Settings.",
   "폴더 선택창을 열지 못했습니다.": "Could not open the folder dialog.",

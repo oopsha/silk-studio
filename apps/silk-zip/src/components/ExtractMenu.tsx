@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { archiveStem, folderLabel, loadRecentFolders, type ExtractTarget } from "../extractTargets.ts";
-import { tr } from "../i18n";
+import { shortcut, tr } from "../i18n";
 
 export interface MenuAnchor { x: number; y: number }
 
@@ -74,9 +74,9 @@ export default function ExtractMenu({ archivePath, anchor, selectionLabel, onPic
           <div className="zip-command-menu__heading">{tr("압축 파일 전체 풀기")}</div>
         </>
       ) : null}
-      <button type="button" role="menuitem" onClick={() => onPick("named", "all")}><span>{tr("'{0}' 폴더에 풀기", archiveStem(archivePath))}</span><kbd>Ctrl+Shift+S</kbd></button>
-      <button type="button" role="menuitem" onClick={() => onPick("here", "all")}><span>{tr("현재 폴더에 풀기")}</span><kbd>Ctrl+Shift+C</kbd></button>
-      <button type="button" role="menuitem" onClick={() => onPick("ask", "all")}><span>{tr("폴더 선택…")}</span><kbd>Ctrl+E</kbd></button>
+      <button type="button" role="menuitem" onClick={() => onPick("named", "all")}><span>{tr("'{0}' 폴더에 풀기", archiveStem(archivePath))}</span><kbd>{shortcut("Ctrl+Shift+S")}</kbd></button>
+      <button type="button" role="menuitem" onClick={() => onPick("here", "all")}><span>{tr("현재 폴더에 풀기")}</span><kbd>{shortcut("Ctrl+Shift+C")}</kbd></button>
+      <button type="button" role="menuitem" onClick={() => onPick("ask", "all")}><span>{tr("폴더 선택…")}</span><kbd>{shortcut("Ctrl+E")}</kbd></button>
       {recent.length ? (
         <>
           <div className="zip-command-menu__separator" role="separator" />
@@ -91,7 +91,7 @@ export default function ExtractMenu({ archivePath, anchor, selectionLabel, onPic
       {onRevealArchive ? (
         <>
           <div className="zip-command-menu__separator" role="separator" />
-          {onTestArchive ? <button type="button" role="menuitem" onClick={onTestArchive}><span>{tr("압축 파일 테스트")}</span><kbd>Ctrl+T</kbd></button> : null}
+          {onTestArchive ? <button type="button" role="menuitem" onClick={onTestArchive}><span>{tr("압축 파일 테스트")}</span><kbd>{shortcut("Ctrl+T")}</kbd></button> : null}
           <button type="button" role="menuitem" onClick={onRevealArchive}><span>{tr("압축 파일 위치 열기")}</span></button>
         </>
       ) : null}

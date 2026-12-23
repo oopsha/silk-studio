@@ -30,6 +30,37 @@ pub struct LaunchRequest {
 #[derive(Default)]
 pub struct LaunchState(pub Mutex<Option<LaunchRequest>>);
 
+/// Archives Finder asked the running app to open (double-click, "다음으로 열기"), until the page takes them.
+#[derive(Default)]
+pub struct OpenedFiles(pub Mutex<Vec<String>>);
+
+/// Finder hands files over as an event, not as arguments, also right after it started the app.
+#[cfg(target_os = "macos")]
+pub fn files_opened(app: &tauri::AppHandle, paths: Vec<String>) {
+    use tauri::{Emitter, Manager};
+    if paths.is_empty() {
+        return;
+    }
+    // A job window shows one job only.
+    if app.state::<QuickMode>().0 {
+        for path in paths {
+            if let Err(error) = crate::archive::new_window(false, Some(path)) {
+                eprintln!("{error}");
+            }
+        }
+        return;
+    }
+    if let Ok(mut files) = app.state::<OpenedFiles>().0.lock() {
+        files.extend(paths);
+    }
+    let _ = app.emit("silk-zip-opened-files", ());
+}
+
+#[tauri::command]
+pub fn take_opened_files(state: State<'_, OpenedFiles>) -> Vec<String> {
+    state.0.lock().map(|mut files| std::mem::take(&mut *files)).unwrap_or_default()
+}
+
 /// `.0`: true while the app runs only to do one Explorer-menu job: it shows a small window with the
 /// progress and result, and leaves the saved window layout alone.
 /// `.1`: the job window is still hidden; it appears once its first dialog is drawn (`show_job_window`).
@@ -192,8 +223,13 @@ pub fn unique_folder(path: String) -> String {
 
 /// Hands the start-up request to the front end once; later calls return nothing.
 #[tauri::command]
-pub fn take_launch_request(state: State<'_, LaunchState>) -> Option<LaunchRequest> {
-    state.0.lock().ok().and_then(|mut request| request.take())
+pub fn take_launch_request(state: State<'_, LaunchState>, opened: State<'_, OpenedFiles>) -> Option<LaunchRequest> {
+    let request = state.0.lock().ok().and_then(|mut request| request.take());
+    // Started by a double-click in Finder: the first file is this window's archive.
+    request.or_else(|| {
+        let mut files = opened.0.lock().ok()?;
+        (!files.is_empty()).then(|| LaunchRequest { action: "open".into(), paths: vec![files.remove(0)], batch: true })
+    })
 }
 
 #[cfg(test)]

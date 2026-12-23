@@ -3,6 +3,9 @@
 //! listed in Windows' default apps through `RegisteredApplications`. Windows 10/11 keep the
 //! user's own choice (`UserChoice`) and do not let an app overwrite it, so where another app is
 //! already the default the user confirms Silk Zip in the Windows settings page this opens.
+//!
+//! On macOS the types are declared in `Info.plist`, so the app is always listed under "다음으로 열기"
+//! (`registered`); here it only becomes the default app for the chosen types.
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -239,25 +242,116 @@ mod imp {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::Association;
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::{NSBundle, NSError, NSString, NSURL};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {}
+    #[link(name = "UniformTypeIdentifiers", kind = "framework")]
+    extern "C" {}
+
+    /// Keep in step with `Info.plist` and `macos-extension/FinderSync.swift`.
+    const EXTENSIONS: &[&str] = &[
+        "zip", "zipx", "tar", "tgz", "taz", "gz", "gzip", "bz2", "xz", "txz", "lz", "lzma", "lzh", "lha", "iso", "7z", "zpaq", "rar", "rar5",
+    ];
+
+    fn workspace() -> Retained<AnyObject> {
+        unsafe { msg_send![class!(NSWorkspace), sharedWorkspace] }
+    }
+
+    fn content_type(extension: &str) -> Option<Retained<AnyObject>> {
+        let name = NSString::from_str(extension);
+        unsafe { msg_send![class!(UTType), typeWithFilenameExtension: &*name] }
+    }
+
+    fn identifier(kind: &AnyObject) -> String {
+        let id: Retained<NSString> = unsafe { msg_send![kind, identifier] };
+        id.to_string()
+    }
+
+    fn is_default(kind: &AnyObject) -> bool {
+        let app: Option<Retained<NSURL>> = unsafe { msg_send![&*workspace(), URLForApplicationToOpenContentType: kind] };
+        let real = |url: &NSURL| url.path().and_then(|path| std::fs::canonicalize(path.to_string()).ok());
+        app.and_then(|app| real(&app)).is_some_and(|app| Some(app) == real(&NSBundle::mainBundle().bundleURL()))
+    }
+
+    pub fn list() -> Vec<Association> {
+        EXTENSIONS
+            .iter()
+            .map(|extension| Association {
+                extension: extension.to_string(),
+                registered: true,
+                is_default: content_type(extension).is_some_and(|kind| is_default(&kind)),
+            })
+            .collect()
+    }
+
+    /// Makes the app the default for `wanted`; the other types keep their app. macOS may ask the
+    /// user, so this waits and must not run on the main thread. Stops at the first refusal.
+    pub fn apply(wanted: &[String]) -> Result<(), String> {
+        let bundle = NSBundle::mainBundle().bundleURL();
+        if !bundle.path().is_some_and(|path| path.to_string().ends_with(".app")) {
+            return Err("설치된 앱에서만 기본 앱으로 지정할 수 있습니다.".into());
+        }
+        let mut done: Vec<String> = Vec::new();
+        for extension in EXTENSIONS.iter().filter(|extension| wanted.iter().any(|item| item == *extension)) {
+            let Some(kind) = content_type(extension) else { continue };
+            // Several extensions can be one type (gz, gzip): ask once.
+            let id = identifier(&kind);
+            if done.contains(&id) || is_default(&kind) {
+                continue;
+            }
+            let (sender, receiver) = mpsc::channel();
+            let completion = RcBlock::new(move |error: *mut NSError| {
+                let message = unsafe { error.as_ref() }.map(|error| error.localizedDescription().to_string());
+                let _ = sender.send(message);
+            });
+            unsafe {
+                let _: () = msg_send![&*workspace(), setDefaultApplicationAtURL: &*bundle, toOpenContentType: &*kind, completionHandler: &*completion];
+            }
+            match receiver.recv_timeout(Duration::from_secs(120)) {
+                Ok(None) => done.push(id),
+                Ok(Some(message)) => return Err(format!(".{extension}: {message}")),
+                Err(_) => return Err(format!(".{extension}: macOS가 응답하지 않습니다.")),
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(windows)]
 pub use imp::{refresh_registrations, remove_all};
 
 #[tauri::command]
 pub fn file_associations() -> Vec<Association> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     return imp::list();
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     Vec::new()
 }
 
-#[tauri::command]
+/// Windows: registers exactly these types. macOS: makes the app the default for them.
+#[tauri::command(async)]
 pub fn set_file_associations(extensions: Vec<String>) -> Result<Vec<Association>, String> {
     #[cfg(windows)]
     {
         imp::apply(&extensions).map_err(|error| format!("파일 연결을 저장하지 못했습니다: {error}"))?;
         Ok(imp::list())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        imp::apply(&extensions)?;
+        Ok(imp::list())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = extensions;
         Ok(Vec::new())

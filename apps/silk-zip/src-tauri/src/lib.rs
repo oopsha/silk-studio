@@ -220,6 +220,7 @@ pub fn run() {
         .manage(archive::ConflictWaiters::default())
         .manage(launch::QuickMode(quick, quick.into()))
         .manage(pending)
+        .manage(launch::OpenedFiles::default())
         .manage(launch::LaunchState(std::sync::Mutex::new(request)))
         .invoke_handler(tauri::generate_handler![
             archive::archive_list,
@@ -235,6 +236,7 @@ pub fn run() {
             archive::open_install_folder,
             archive::open_website,
             launch::take_launch_request,
+            launch::take_opened_files,
             launch::unique_path,
             launch::unique_folder,
             language::set_native_language,
@@ -302,6 +304,13 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Silk Zip");
+        .build(tauri::generate_context!())
+        .expect("error while running Silk Zip")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                let paths = urls.iter().filter_map(|url| url.to_file_path().ok());
+                launch::files_opened(_app, paths.map(|path| path.to_string_lossy().into_owned()).collect());
+            }
+        });
 }

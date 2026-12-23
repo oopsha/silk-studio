@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { isTauri } from "@tauri-apps/api/core";
@@ -27,7 +28,7 @@ import { AboutDialogService } from "@silk-studio/workbench/services/diagnostics/
 import ConfirmDialog from "@silk-studio/workbench/components/dialogs/ConfirmDialog.tsx";
 import { ConfirmDialogService } from "@silk-studio/workbench/services/dialog/confirmDialogService.ts";
 import { getCurrentWindow, ProgressBarStatus, LogicalSize } from "@tauri-apps/api/window";
-import { cancelArchive, createArchive, openInstallFolder, openWebsite, listArchive, openOutputFolder, revealInFolder, openNewWindow, exitApp, saveArchiveAs, clipboardPrepareDir, clipboardCopyDir, clipboardReadFiles, isElevated, reportArchiveProgressDiagnostic, takeLaunchRequest, showJobWindow, uniquePath, waitExtractFolder, type ArchiveListing, type CreateProgress } from "./archive";
+import { cancelArchive, createArchive, openInstallFolder, openWebsite, listArchive, openOutputFolder, revealInFolder, openNewWindow, exitApp, takeOpenedFiles, saveArchiveAs, clipboardPrepareDir, clipboardCopyDir, clipboardReadFiles, isElevated, reportArchiveProgressDiagnostic, takeLaunchRequest, showJobWindow, uniquePath, waitExtractFolder, type ArchiveListing, type CreateProgress } from "./archive";
 import { startNativeMenubar } from "@silk-studio/workbench/services/nativeMenubar/nativeMenubarService.ts";
 import CommandPalette from "@silk-studio/workbench/components/commands/index.ts";
 import ZipSettingsPage from "./components/ZipSettingsPage";
@@ -914,8 +915,25 @@ function App() {
         if (!await addLaunchPaths(paths)) return;
         if (action !== "compress-dialog") setQuickCompress({ paths, extension: action === "compress-7z" ? "7z" : "zip" });
       }
-    }).catch((reason) => { console.warn("[silkZip.launch] 시작 요청 처리 실패:", reason); setLaunching(false); void showJobWindow(); });
+    }).catch((reason) => { console.warn("[silkZip.launch] 시작 요청 처리 실패:", reason); setLaunching(false); void showJobWindow(); })
+      .finally(() => { if (detectWorkbenchPlatform() === "mac") void watchOpenedFiles(); });
   }, []);
+  // macOS hands a double-clicked file to the app that is already running. An unused window shows it;
+  // otherwise it gets a window of its own, as on Windows.
+  const watchOpenedFiles = async () => {
+    const openFiles = async () => {
+      for (const path of await takeOpenedFiles()) {
+        const draft = createDraft.current;
+        if (draft.archive?.path === path) continue;
+        const unused = !busy.current && !creating.current && draft.archive === null && draft.files.length === 0;
+        if (unused) await openPathRef.current(path);
+        else await openNewWindow(false, path);
+      }
+    };
+    const run = () => void openFiles().catch((reason) => setError(String(reason)));
+    await listen("silk-zip-opened-files", run);
+    run();
+  };
   const cancelCompression = async () => {
     const operationId = activeCreateId.current;
     if (!operationId || cancelRequested) return;

@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the macOS bundle's Info.plist by Tauri: the archive types Silk Zip opens (keep in step with
+     EXTENSIONS in src/file_assoc.rs). "Alternate" offers the app without taking types from the current default. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Archive</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.tar-archive</string>
+				<string>org.gnu.gnu-zip-archive</string>
+				<string>org.gnu.gnu-zip-tar-archive</string>
+				<string>public.bzip2-archive</string>
+				<string>org.tukaani.xz-archive</string>
+				<string>org.tukaani.tar-xz-archive</string>
+				<string>org.7-zip.7-zip-archive</string>
+				<string>public.iso-image</string>
+				<string>com.oopsha.silk-zip.zipx</string>
+				<string>com.oopsha.silk-zip.taz</string>
+				<string>com.oopsha.silk-zip.lzip</string>
+				<string>com.oopsha.silk-zip.lzma</string>
+				<string>com.oopsha.silk-zip.lzh</string>
+				<string>com.oopsha.silk-zip.zpaq</string>
+				<string>com.oopsha.silk-zip.rar</string>
+			</array>
+		</dict>
+		<!-- By extension as well: another app may have named these types differently. -->
+		<dict>
+			<key>CFBundleTypeName</key><string>Archive</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>zipx</string><string>taz</string><string>lz</string><string>lzma</string>
+				<string>lzh</string><string>lha</string><string>zpaq</string><string>rar</string><string>rar5</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Types macOS does not know itself. "Imported" gives way to the declaration of the type's own app. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.zipx</string>
+			<key>UTTypeDescription</key><string>ZIPX archive</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>zipx</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.taz</string>
+			<key>UTTypeDescription</key><string>TAZ archive</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>taz</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.lzip</string>
+			<key>UTTypeDescription</key><string>LZ archive</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>lz</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.lzma</string>
+			<key>UTTypeDescription</key><string>LZMA archive</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>lzma</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.lzh</string>
+			<key>UTTypeDescription</key><string>LZH archive</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>lzh</string><string>lha</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.zpaq</string>
+			<key>UTTypeDescription</key><string>ZPAQ archive</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>zpaq</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.oopsha.silk-zip.rar</string>
+			<key>UTTypeDescription</key><string>RAR archive</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>rar</string><string>rar5</string></array></dict>
+		</dict>
+	</array>
+</dict>
+</plist>

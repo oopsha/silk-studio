@@ -215,6 +215,11 @@ export function takeLaunchRequest(): Promise<LaunchRequest | null> {
   return invoke("take_launch_request");
 }
 
+/** Archives Finder asked this running window to open (macOS); each is handed out once. */
+export function takeOpenedFiles(): Promise<string[]> {
+  return invoke("take_opened_files");
+}
+
 /** `path`, or the first free `name (2).ext` beside it when something already exists there. */
 export function uniquePath(path: string): Promise<string> {
   return invoke("unique_path", { path });

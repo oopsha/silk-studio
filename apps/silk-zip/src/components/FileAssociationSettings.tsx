@@ -13,9 +13,10 @@ function sameSet(a: Set<string>, b: Set<string>) {
   return a.size === b.size && [...a].every((item) => b.has(item));
 }
 
-/** 설정 > 파일 연결: which archive types open in Silk Zip (Windows only). */
+/** 설정 > 파일 연결: which archive types open in Silk Zip (Windows and macOS). */
 export default function FileAssociationSettings() {
   const windows = detectWorkbenchPlatform() === "windows";
+  const mac = detectWorkbenchPlatform() === "mac";
   const [items, setItems] = useState<Association[]>([]);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -29,19 +30,24 @@ export default function FileAssociationSettings() {
   };
 
   useEffect(() => {
-    if (!windows) return;
-    void invoke<Association[]>("file_associations").then(show);
-    void invoke<boolean>("default_apps_by_file_type").then(setByFileType).catch(() => undefined);
+    if (!windows && !mac) return;
+    // macOS always lists the app; there the checks are the types to make it the default for.
+    void invoke<Association[]>("file_associations").then((list) => {
+      if (windows) { show(list); return; }
+      setItems(list);
+      setChecked(new Set(ESSENTIAL));
+    });
+    if (windows) void invoke<boolean>("default_apps_by_file_type").then(setByFileType).catch(() => undefined);
     // The default app is changed outside the app: refresh the badges on return, keeping unsaved checks.
     const refresh = () => void invoke<Association[]>("file_associations").then(setItems);
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [windows]);
+  }, [windows, mac]);
 
   const saved = useMemo(() => new Set(items.filter((item) => item.registered).map((item) => item.extension)), [items]);
   const changed = !sameSet(saved, checked);
 
-  if (!windows) {
+  if (!windows && !mac) {
     return (
       <section className="settings-section">
         <h2 className="settings-section__title">{tr("파일 연결")}</h2>
@@ -72,12 +78,30 @@ export default function FileAssociationSettings() {
     }
   };
 
+  const makeDefault = async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      const list = await invoke<Association[]>("set_file_associations", { extensions: [...checked] });
+      setItems(list);
+      // The user may have kept the other app when macOS asked.
+      const kept = list.filter((item) => checked.has(item.extension) && !item.isDefault).map((item) => `.${item.extension}`);
+      setMessage(kept.length ? tr("바뀌지 않은 형식: {0}", kept.join(", ")) : tr("기본 앱으로 지정했습니다."));
+    } catch (error) {
+      setMessage(trError(String(error)));
+      // Some types may have been changed before the refusal.
+      void invoke<Association[]>("file_associations").then(setItems);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="settings-section">
       <h2 className="settings-section__title">{tr("파일 연결")}</h2>
-      <p className="zip-assoc__note">
+      {mac ? <p className="zip-assoc__note">{tr("선택한 형식을 더블클릭하면 Silk Zip으로 열리도록 기본 앱으로 지정합니다. macOS가 형식마다 확인 창을 띄우면 Silk Zip 사용을 선택하세요.")}</p> : <p className="zip-assoc__note">
         {tr("선택한 형식을 Silk Zip으로 열도록 등록합니다. 다른 앱이 이미 기본 앱인 형식은 Windows 정책상 직접 바꿀 수 없으니, 등록 후")}{" "}<b>{tr("Windows 기본 앱 설정")}</b>{tr("에서 Silk Zip을 선택하세요.")}
-      </p>
+      </p>}
       <div className="zip-assoc__actions">
         <button type="button" className="settings-button" onClick={() => setChecked(new Set(ESSENTIAL.filter((ext) => items.some((item) => item.extension === ext))))}>
           {tr("필수 선택")}
@@ -99,14 +123,23 @@ export default function FileAssociationSettings() {
         ))}
       </div>
       <div className="zip-assoc__actions">
-        <button type="button" className="settings-button" disabled={busy || !changed} onClick={() => void apply()}>
-          {tr("적용")}
-        </button>
-        <button type="button" className="settings-button" onClick={() => void invoke("open_default_apps_settings")}>
-          {tr("Windows 기본 앱 설정 열기")}
-        </button>
+        {mac ? (
+          <button type="button" className="settings-button" disabled={busy || !items.some((item) => checked.has(item.extension) && !item.isDefault)} onClick={() => void makeDefault()}>
+            {tr("기본 앱으로 지정")}
+          </button>
+        ) : (
+          <>
+            <button type="button" className="settings-button" disabled={busy || !changed} onClick={() => void apply()}>
+              {tr("적용")}
+            </button>
+            <button type="button" className="settings-button" onClick={() => void invoke("open_default_apps_settings")}>
+              {tr("Windows 기본 앱 설정 열기")}
+            </button>
+          </>
+        )}
         {message && <span className="zip-assoc__message">{message}</span>}
       </div>
+      {mac ? <p className="zip-assoc__note">{tr("다른 앱으로 되돌리거나 지정되지 않을 때는 Finder에서 파일을 선택하고 파일 > 정보 가져오기 > 다음으로 열기에서 앱을 고른 뒤 \"모두 변경...\"을 누르세요.")}</p> : null}
       {byFileType ? <p className="zip-assoc__note">{tr("Windows 10에서는 열린 화면 아래의 \"파일 형식별 기본 앱 선택\"에서 확장자마다 Silk Zip을 선택하세요.")}</p> : null}
     </section>
   );

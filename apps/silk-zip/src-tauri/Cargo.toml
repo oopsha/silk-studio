@@ -23,6 +23,10 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Securit
 # The macOS build updates itself from GitHub Releases; the Windows build is updated by the Store.
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# Making Silk Zip the default app for archive types (src/file_assoc.rs).
+objc2 = "0.6"
+objc2-foundation = "0.3"
+block2 = "0.6"
 
 [dependencies]
 silk-archive = { path = "../../../crates/silk-archive" }
