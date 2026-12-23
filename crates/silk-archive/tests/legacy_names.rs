@@ -1,12 +1,21 @@
 //! ZIP names without the UTF-8 flag are in the Windows OEM code page (CP949 on Korean Windows),
 //! as written by the built-in "Compressed (zipped) Folder" command.
-#![cfg(windows)]
 
 use silk_archive::{extract_archive, list_archive, update_archive, EntryChange};
 use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
 
-extern "system" {
-    fn GetOEMCP() -> u32;
+#[cfg(windows)]
+fn korean() -> bool {
+    extern "system" {
+        fn GetOEMCP() -> u32;
+    }
+    unsafe { GetOEMCP() == 949 }
+}
+
+/// Elsewhere Korean names are recognised whatever the user's language is.
+#[cfg(not(windows))]
+fn korean() -> bool {
+    true
 }
 
 struct Workspace(PathBuf);
@@ -72,7 +81,7 @@ fn reads_names_in_the_oem_code_page() {
     let report = [folder, b"\xBA\xB8\xB0\xED\xBC\xAD.txt"].concat();
     let family = [folder, b"\xB0\xA1\xC1\xB7.txt"].concat();
     fs::write(&archive, zip(&[&report, &family])).unwrap();
-    let korean = unsafe { GetOEMCP() } == 949;
+    let korean = korean();
 
     let names: Vec<String> = list_archive(&archive).unwrap().entries.into_iter().map(|entry| entry.path).collect();
     assert!(!names.iter().any(|name| garbled(name)), "{names:?}");
@@ -101,4 +110,15 @@ fn still_reads_utf8_names_written_without_the_flag() {
     let archive = workspace.0.join("utf8.zip");
     fs::write(&archive, zip(&["한글/파일.txt".as_bytes()])).unwrap();
     assert_eq!(list_archive(&archive).unwrap().entries[0].path, "한글/파일.txt");
+}
+
+/// A pair of bytes such as C2 A1 is both a Korean syllable and valid UTF-8; the other names decide.
+#[cfg(not(windows))]
+#[test]
+fn reads_all_names_of_an_archive_in_the_same_encoding() {
+    let workspace = Workspace::new("mixed");
+    let archive = workspace.0.join("mixed.zip");
+    fs::write(&archive, zip(&[b"\xC2\xA1.txt", b"\xC7\xD1\xB1\xDB.txt", b"plain.txt"])).unwrap();
+    let names: Vec<String> = list_archive(&archive).unwrap().entries.into_iter().map(|entry| entry.path).collect();
+    assert_eq!(names, ["징.txt", "한글.txt", "plain.txt"]);
 }

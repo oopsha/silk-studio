@@ -31,8 +31,11 @@ fn main() {
     for line in list.lines().map(str::trim).filter(|line| !line.is_empty()) {
         println!("cargo:rerun-if-changed=third_party/7zip/{line}");
         let path = sdk_root.join(line);
+        // Compiled as part of src/zip_names.cpp instead, which decodes old names.
+        if target_os != "windows" && line.ends_with("/ZipItem.cpp") { continue }
         if line.ends_with(".c") { c_files.push(path) } else { cpp_files.push(path) }
     }
+    if target_os != "windows" { cpp_files.push(manifest.join("src/zip_names.cpp")) }
     let configure = |build: &mut cc::Build| {
         build.opt_level(2).include(&sdk_cpp);
         for include in &compression.include_paths {
@@ -70,6 +73,11 @@ fn main() {
         .compile("silk_7zip_adapter");
     println!("cargo:rerun-if-changed=src/seven_zip_sdk.cpp");
     println!("cargo:rerun-if-changed=src/parallel_deflate.h");
+    println!("cargo:rerun-if-changed=src/zip_names.cpp");
+    println!("cargo:rerun-if-changed=src/zip_names.h");
+    if target_os == "macos" {
+        println!("cargo:rustc-link-lib=iconv");
+    }
 
     if target_os == "windows" {
         let mut config = vcpkg::Config::new();

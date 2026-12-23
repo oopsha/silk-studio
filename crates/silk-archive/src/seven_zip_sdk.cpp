@@ -32,6 +32,9 @@
 #include <string>
 #include "../C/7zCrc.h"
 #include "parallel_deflate.h"
+#ifndef _WIN32
+#include "zip_names.h"
+#endif
 
 using NWindows::NCOM::CPropVariant;
 
@@ -673,6 +676,8 @@ extern "C" int silk_7zip_gzip_file(const char *input_path, const char *output_pa
   return static_cast<int>(result);
 }
 
+namespace { void choose_zip_name_encoding(IInArchive *archive, UInt32 items); }
+
 extern "C" int silk_7zip_list_split_zip(const char *archive_path,
                                           SilkZipListedEntry entry_callback,
                                           void *entry_context) {
@@ -693,6 +698,7 @@ extern "C" int silk_7zip_list_split_zip(const char *archive_path,
 
   UInt32 item_count = 0;
   result = archive->GetNumberOfItems(&item_count);
+  if (result == S_OK) choose_zip_name_encoding(archive, item_count);
   for (UInt32 index = 0; result == S_OK && index < item_count; ++index) {
     CPropVariant path_value;
     CPropVariant size_value;
@@ -861,20 +867,24 @@ HRESULT open_detected(IInStream *stream, const UString &file_name, IArchiveOpenC
   return S_FALSE;
 }
 
-#ifdef _WIN32
-// Zip names without the UTF-8 flag are decoded with the OEM code page, which turns
-// UTF-8 names written by many tools into garbage (or names Windows rejects). When
-// every name is valid UTF-8, decode them as UTF-8; otherwise keep the OEM default.
-static void prefer_utf8_zip_names(IInArchive *archive, UInt32 items) {
+// Zip names without the UTF-8 flag are in some old code page: on Windows the SDK assumes the OEM
+// one, which turns UTF-8 names written by many tools into garbage (or names Windows rejects). When
+// every name is valid UTF-8, decode them as UTF-8; otherwise use the OEM code page, or elsewhere
+// the one that fits the names (zip_names.cpp).
+void choose_zip_name_encoding(IInArchive *archive, UInt32 items) {
   CMyComPtr<ISetProperties> setter;
   if (archive->QueryInterface(IID_ISetProperties, reinterpret_cast<void **>(&setter)) != S_OK ||
       !setter)
     return;
-  const wchar_t *names[] = {L"cp"};
-  NWindows::NCOM::CPropVariant value;
-  value = static_cast<UInt32>(65001);
-  PROPVARIANT variant = value;
-  if (setter->SetProperties(names, &variant, 1) != S_OK) return;
+  const auto set_code_page = [&](UInt32 code_page) {
+    const wchar_t *names[] = {L"cp"};
+    NWindows::NCOM::CPropVariant value;
+    value = code_page;
+    PROPVARIANT variant = value;
+    return setter->SetProperties(names, &variant, 1) == S_OK;
+  };
+#ifdef _WIN32
+  if (!set_code_page(65001)) return;
   bool non_ascii = false;
   bool valid = true;
   for (UInt32 i = 0; i < items && valid; ++i) {
@@ -888,11 +898,19 @@ static void prefer_utf8_zip_names(IInArchive *archive, UInt32 items) {
     }
   }
   if (valid && non_ascii) return;
-  value = static_cast<UInt32>(CP_OEMCP);
-  variant = value;
-  setter->SetProperties(names, &variant, 1);
-}
+  set_code_page(CP_OEMCP);
+#else
+  if (!set_code_page(kSilkCollectNames)) return;
+  std::vector<std::string> names;
+  silk_collect_zip_names(&names);
+  for (UInt32 i = 0; i < items; ++i) {
+    CPropVariant path;
+    archive->GetProperty(i, kpidPath, &path);
+  }
+  silk_collect_zip_names(nullptr);
+  set_code_page(silk_zip_code_page(names));
 #endif
+}
 
 
 // Normalises an archive path for comparison with a selection.
@@ -1363,9 +1381,7 @@ extern "C" int silk_7zip_extract(const char *archive_path, const char *output_di
   UInt32 items = 0;
   result = opened.archive->GetNumberOfItems(&items);
   if (result != S_OK) return static_cast<int>(result);
-#ifdef _WIN32
-  if (opened.format.IsEqualTo_Ascii_NoCase("zip")) prefer_utf8_zip_names(opened.archive, items);
-#endif
+  if (opened.format.IsEqualTo_Ascii_NoCase("zip")) choose_zip_name_encoding(opened.archive, items);
   UString fallback = file_name;
   const int dot = fallback.ReverseFind(L'.');
   if (dot > 0) fallback.DeleteFrom(static_cast<unsigned>(dot));
@@ -1431,10 +1447,8 @@ extern "C" int silk_7zip_extract(const char *archive_path, const char *output_di
             shared.abort = true;
             return;
           }
-#ifdef _WIN32
           UInt32 own_items = 0;
-          if (own.archive->GetNumberOfItems(&own_items) == S_OK) prefer_utf8_zip_names(own.archive, own_items);
-#endif
+          if (own.archive->GetNumberOfItems(&own_items) == S_OK) choose_zip_name_encoding(own.archive, own_items);
           SilkExtractCallback *extract_spec = new SilkExtractCallback(
               own.archive, destination, fallback, secret, overwrite != 0, total_items, progress,
               progress_context, &results[worker], conflict, conflict_context);
@@ -1528,9 +1542,7 @@ extern "C" int silk_7zip_list_details(const char *archive_path, SilkArchiveDetai
     opened.archive->Close();
     return static_cast<int>(result);
   }
-#ifdef _WIN32
-  if (opened.format.IsEqualTo_Ascii_NoCase("zip")) prefer_utf8_zip_names(opened.archive, items);
-#endif
+  if (opened.format.IsEqualTo_Ascii_NoCase("zip")) choose_zip_name_encoding(opened.archive, items);
   for (UInt32 index = 0; index < items; ++index) {
     CPropVariant path, packed, modified, crc, method, attributes;
     if (opened.archive->GetProperty(index, kpidPath, &path) != S_OK || path.vt != VT_BSTR) continue;
@@ -1724,9 +1736,7 @@ extern "C" int silk_7zip_update_archive(const char *archive_path, const char *ou
   UInt32 items = 0;
   result = opened.archive->GetNumberOfItems(&items);
   if (result != S_OK) return static_cast<int>(result);
-#ifdef _WIN32
-  if (format == "zip") prefer_utf8_zip_names(opened.archive, items);
-#endif
+  if (format == "zip") choose_zip_name_encoding(opened.archive, items);
 
   struct Change { int kind; UString from; UString to; };
   std::vector<Change> changes;
@@ -1894,9 +1904,7 @@ extern "C" int silk_7zip_list_entries(const char *archive_path, const char *pass
     opened.archive->Close();
     return static_cast<int>(result);
   }
-#ifdef _WIN32
-  if (opened.format.IsEqualTo_Ascii_NoCase("zip")) prefer_utf8_zip_names(opened.archive, items);
-#endif
+  if (opened.format.IsEqualTo_Ascii_NoCase("zip")) choose_zip_name_encoding(opened.archive, items);
   for (UInt32 index = 0; index < items; ++index) {
     CPropVariant path, size, directory, encrypted, packed, modified, crc, method, attributes;
     if (opened.archive->GetProperty(index, kpidPath, &path) != S_OK || path.vt != VT_BSTR) {
