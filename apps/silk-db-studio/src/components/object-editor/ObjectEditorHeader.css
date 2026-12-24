@@ -55,11 +55,6 @@
   white-space: nowrap;
 }
 
-.object-editor-header__box--invalid {
-  color: #e51400;
-  font-weight: 600;
-}
-
 .object-editor-header__box--comment {
   min-height: 1.4em;
   max-height: 4.5em;
@@ -135,4 +130,57 @@
 .object-editor-header__blocked-reason {
   font-size: 12px;
   color: var(--color-description);
+}
+
+.object-editor-header__copyable {
+  position: relative;
+  min-width: 0;
+}
+
+.object-editor-header__input--readonly {
+  cursor: text;
+  text-overflow: ellipsis;
+}
+
+.object-editor-header__input--invalid {
+  color: #e51400;
+  font-weight: 600;
+}
+
+.object-editor-header__copyable .object-editor-header__box {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Keep the text clear of the copy button while it is shown. */
+.object-editor-header__copyable:hover .object-editor-header__input,
+.object-editor-header__copyable:hover .object-editor-header__box {
+  padding-right: 30px;
+}
+
+.object-editor-header__copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  color: var(--color-foreground);
+  background-color: var(--color-input-background);
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.object-editor-header__copyable:hover .object-editor-header__copy,
+.object-editor-header__copy:focus-visible {
+  opacity: 1;
+}
+
+.object-editor-header__copy:hover {
+  background-color: var(--color-toolbar-hover-background);
 }

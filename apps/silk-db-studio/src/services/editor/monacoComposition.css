@@ -1,0 +1,12 @@
+/*
+ * While an IME composes (Korean, Japanese, Chinese), Monaco lays its input box over the line and
+ * paints the whole line's text in a single color. If the line has more than one token (even just
+ * indentation before a `--` comment) it falls back to the default text color, so the line lost
+ * its highlighting during each composition and got it back afterwards. The line underneath
+ * already contains the composed text with its real highlighting, so make the box's own text and
+ * opaque background transparent and keep only its caret.
+ */
+.monaco-editor .inputarea.ime-input {
+  color: transparent !important;
+  background-color: transparent !important;
+}
