@@ -4894,7 +4894,7 @@ dependencies = [
 
 [[package]]
 name = "silk-db-studio"
-version = "0.1.55"
+version = "0.1.56"
 dependencies = [
  "aes-gcm 0.10.3",
  "dunce",
