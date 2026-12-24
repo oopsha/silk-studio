@@ -11,6 +11,7 @@ import JsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker";
 import CssWorker from "monaco-editor/esm/vs/language/css/css.worker?worker";
 import HtmlWorker from "monaco-editor/esm/vs/language/html/html.worker?worker";
 import TypeScriptWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
+import "./monacoComposition.css";
 
 // Use bundled assets so editors also work on PCs without access to the Monaco CDN.
 self.MonacoEnvironment = {
@@ -48,6 +49,26 @@ monaco.editor.onDidCreateEditor((editor) => {
     EditorContextMenuService.open({ editor, top: event.posy, left: event.posx });
   });
 });
+
+// Monaco re-highlights an edited line only when the browser is idle. Replacing all of a line's
+// text (what an IME does for the first syllable on a line) drops its colors until then, so the
+// text flickers while typing. Highlight the edited line right away instead.
+type ModelWithTokenization = monaco.editor.ITextModel & {
+  // Internal API: skips lines whose preceding lines are not highlighted yet.
+  tokenization?: { tokenizeIfCheap?(lineNumber: number): void };
+};
+monaco.editor.onDidCreateEditor((editor) => {
+  editor.onDidChangeModelContent((event) => {
+    if (event.isFlush) return;
+    const model = editor.getModel() as ModelWithTokenization | null;
+    if (!model) return;
+    for (const { range } of event.changes) {
+      if (range.startLineNumber > model.getLineCount()) continue;
+      model.tokenization?.tokenizeIfCheap?.(range.startLineNumber);
+    }
+  });
+});
+
 let appliedAutoFindInSelection = ConfigurationService.getValue("editor.find.autoFindInSelection");
 ConfigurationService.onDidChange(() => {
   const next = ConfigurationService.getValue("editor.find.autoFindInSelection");

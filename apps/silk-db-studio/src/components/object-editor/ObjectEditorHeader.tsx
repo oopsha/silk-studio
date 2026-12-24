@@ -7,6 +7,7 @@ import { bridgeGetTableComment } from "../../services/connection/connectionBridg
 import { ConnectionTreeService } from "../../services/connection/connectionTreeService";
 import type { ObjectEditorRef } from "../../services/connection/objectEditorConstants";
 import type { TableStructureEditorState } from "./useTableStructureEditorState";
+import CopyableField from "./CopyableField";
 import "./ObjectEditorHeader.css";
 
 type CommentState = { status: "loading" } | { status: "ready"; comment: string | undefined };
@@ -146,54 +147,64 @@ function ObjectEditorHeader({ objectRef, tableEditor, showComment = true }: Obje
         <div className="object-editor-header__field object-editor-header__field--name">
           <span className="object-editor-header__label">{t("app.general.name")}</span>
           {tableEditor ? (
-            <input
-              className="object-editor-header__input"
-              value={tableEditor.editedTableName}
-              disabled={!!tableEditor.blockedReason}
-              onChange={(e) => tableEditor.setEditedTableName(e.target.value)}
-            />
+            <CopyableField value={tableEditor.editedTableName} label={t("app.general.name")}>
+              <input
+                className="object-editor-header__input"
+                value={tableEditor.editedTableName}
+                disabled={!!tableEditor.blockedReason}
+                onChange={(e) => tableEditor.setEditedTableName(e.target.value)}
+              />
+            </CopyableField>
           ) : (
-            <span className="object-editor-header__box">{objectRef.objectName}</span>
+            <CopyableField value={objectRef.objectName} label={t("app.general.name")} />
           )}
         </div>
         <div className="object-editor-header__field object-editor-header__field--type">
           <span className="object-editor-header__label">{t("app.general.type")}</span>
-          <span className="object-editor-header__box">{t(KIND_LABEL_KEYS[objectRef.kind])}</span>
+          <CopyableField value={t(KIND_LABEL_KEYS[objectRef.kind])} label={t("app.general.type")} />
         </div>
         <div className="object-editor-header__field object-editor-header__field--schema">
           <span className="object-editor-header__label">{t("app.general.schema")}</span>
-          <span className="object-editor-header__box">{objectRef.schemaName}</span>
+          <CopyableField value={objectRef.schemaName} label={t("app.general.schema")} />
         </div>
         {validity ? (
           <div className="object-editor-header__field object-editor-header__field--status">
             <span className="object-editor-header__label">{t("app.general.status")}</span>
-            <span
-              className={`object-editor-header__box${
-                validity === "INVALID" ? " object-editor-header__box--invalid" : ""
-              }`}
-            >
-              {validity}
-            </span>
+            <CopyableField
+              value={validity}
+              label={t("app.general.status")}
+              className={validity === "INVALID" ? "object-editor-header__input--invalid" : ""}
+            />
           </div>
         ) : null}
         {showComment ? (
         <div className="object-editor-header__field object-editor-header__field--comment">
           <span className="object-editor-header__label">{t("app.general.comment")}</span>
           {tableEditor ? (
-            <input
-              className="object-editor-header__input"
+            <CopyableField
               value={tableEditor.editedTableComment ?? ""}
-              disabled={!!tableEditor.blockedReason}
-              onChange={(e) =>
-                tableEditor.setEditedTableComment(e.target.value === "" ? null : e.target.value)
-              }
-            />
+              label={t("app.general.comment")}
+            >
+              <input
+                className="object-editor-header__input"
+                value={tableEditor.editedTableComment ?? ""}
+                disabled={!!tableEditor.blockedReason}
+                onChange={(e) =>
+                  tableEditor.setEditedTableComment(e.target.value === "" ? null : e.target.value)
+                }
+              />
+            </CopyableField>
           ) : (
-            <span className="object-editor-header__box object-editor-header__box--comment">
-              {commentState.status === "loading"
-                ? ""
-                : (commentState.comment ?? t("app.general.noComment"))}
-            </span>
+            <CopyableField
+              value={commentState.status === "ready" ? (commentState.comment ?? "") : ""}
+              label={t("app.general.comment")}
+            >
+              <span className="object-editor-header__box object-editor-header__box--comment">
+                {commentState.status === "loading"
+                  ? ""
+                  : (commentState.comment ?? t("app.general.noComment"))}
+              </span>
+            </CopyableField>
           )}
         </div>
         ) : null}

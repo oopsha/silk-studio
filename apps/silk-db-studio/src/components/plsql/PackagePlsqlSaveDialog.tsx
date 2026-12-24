@@ -15,6 +15,7 @@ import { PackagePlsqlSaveDialogService } from "../../services/connection/package
 import { formatErrorMessage } from "../../services/formatErrorMessage";
 import { registerSqlLanguages } from "../../services/sql/registerSqlLanguages";
 import { useResizableDialogSize } from "../../services/ui/useResizableDialogSize";
+import DiffNavigation from "./DiffNavigation";
 import "../connections/ExplorerObjectMutationDialog.css";
 import "./PlsqlSnapshotDialog.css";
 import "./PlsqlSaveDialog.css";
@@ -32,7 +33,7 @@ function PackagePlsqlSaveDialog() {
   const [executing, setExecuting] = useState(false);
   const configuration = useConfiguration();
   const resizableRef = useResizableDialogSize("silk-db-studio.packagePlsqlSaveDialog.size");
-  const diffEditorRef = useRef<editor.IStandaloneDiffEditor | null>(null);
+  const [diffEditor, setDiffEditor] = useState<editor.IStandaloneDiffEditor | null>(null);
 
   function close() {
     if (executing) return;
@@ -83,7 +84,10 @@ function PackagePlsqlSaveDialog() {
   };
 
   const handleDiffMount = (instance: editor.IStandaloneDiffEditor) => {
-    diffEditorRef.current = instance;
+    setDiffEditor(instance);
+    instance.onDidDispose(() =>
+      setDiffEditor((current) => (current === instance ? null : current)),
+    );
   };
 
   const theme = monacoThemeForColorTheme(configuration["workbench.colorTheme"]);
@@ -153,24 +157,7 @@ function PackagePlsqlSaveDialog() {
                   {t("app.plsql.diffVsDatabase")}
                 </p>
                 {!activeSection.beforeLoading && activeSection.before !== null ? (
-                  <div className="plsql-save-dialog__diff-nav">
-                    <button
-                      type="button"
-                      className="explorer-mutation-dialog__button"
-                      title={t("app.plsql.previousDiff")}
-                      onClick={() => diffEditorRef.current?.goToDiff("previous")}
-                    >
-                      <Codicon name="arrow-up" />
-                    </button>
-                    <button
-                      type="button"
-                      className="explorer-mutation-dialog__button"
-                      title={t("app.plsql.nextDiff")}
-                      onClick={() => diffEditorRef.current?.goToDiff("next")}
-                    >
-                      <Codicon name="arrow-down" />
-                    </button>
-                  </div>
+                  <DiffNavigation diffEditor={diffEditor} />
                 ) : null}
               </div>
               {activeSection.beforeLoading ? (
