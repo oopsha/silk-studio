@@ -23,6 +23,7 @@ import { WEBSITE_LINKS, websiteUrl } from "./websiteLinks";
 import { CommandsRegistry } from "@silk-studio/workbench/platform/commands/commandRegistry.ts";
 import { ContextKeyService } from "@silk-studio/workbench/platform/context/contextKeyService.ts";
 import { KeybindingsRegistry } from "@silk-studio/workbench/platform/keybinding/keybindingRegistry.ts";
+import AppToast from "@silk-studio/workbench/components/diagnostics/AppToast.tsx";
 import AboutDialog from "@silk-studio/workbench/components/diagnostics/AboutDialog.tsx";
 import { AboutDialogService } from "@silk-studio/workbench/services/diagnostics/aboutDialogService.ts";
 import ConfirmDialog from "@silk-studio/workbench/components/dialogs/ConfirmDialog.tsx";
@@ -1126,6 +1127,7 @@ function App() {
       {licensesOpen ? <LicensesDialog onClose={closeLicenses} /> : null}
       <ExtractDialog controller={extractionController} />
       <PasswordDialog />
+      <AppToast />
     </main>
   );
 }

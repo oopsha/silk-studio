@@ -189,6 +189,8 @@ export const EN: Record<string, string> = {
   "모두 취소": "Discard All",
   "적용": "Apply",
   "경로 복사": "Copy path",
+  "경로를 복사했습니다.": "Path copied.",
+  "경로를 복사하지 못했습니다. {0}": "Could not copy the path. {0}",
   "압축 파일 경로 복사": "Copy archive path",
   "현재 폴더 경로 복사": "Copy current folder path",
   "이름 검색 (*, ? 사용 가능)": "Search names (* and ? allowed)",

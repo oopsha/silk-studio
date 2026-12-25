@@ -4,6 +4,7 @@ import { ContextKeyService } from "@silk-studio/workbench/platform/context/conte
 import type { ResourceNode } from "@silk-studio/workbench/components/explorer/resourceExplorerTypes.ts";
 import Codicon from "@silk-studio/ui/components/icons/Codicon.tsx";
 import { revealInFolder, type ArchiveListing } from "../archive";
+import { AppNotificationService } from "@silk-studio/workbench/services/notifications/appNotificationService.ts";
 import { ConfirmDialogService } from "@silk-studio/workbench/services/dialog/confirmDialogService.ts";
 import { archiveColumns, draftColumns, STATUS_ICONS } from "../archiveColumns";
 import { archiveNodePath, archiveRoute, createArchiveSource, type SearchItem } from "../archiveSource";
@@ -78,6 +79,12 @@ export default function ArchiveExplorer({ archive, loadingMessage, startFolder, 
   const [folder, setFolder] = useState("");
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [pathMenu, setPathMenu] = useState<{ x: number; y: number } | null>(null);
+  const copyPath = (text: string) => {
+    void navigator.clipboard.writeText(text).then(
+      () => AppNotificationService.show(tr("경로를 복사했습니다."), "success"),
+      (reason) => AppNotificationService.show(tr("경로를 복사하지 못했습니다. {0}", String(reason)), "error"),
+    );
+  };
   const [selectedCount, setSelectedCount] = useState(0);
   const addMenuRef = useRef<HTMLDivElement>(null);
   const onSelectionChange = useCallback((nodes: readonly ResourceNode[]) => {
@@ -176,20 +183,25 @@ export default function ArchiveExplorer({ archive, loadingMessage, startFolder, 
         viewMode={viewMode}
         locate={locate}
         sidebar={activeView === "search" ? <ArchiveSearchView archive={archive} folder={folder} onReveal={(item: SearchItem) => setLocate((previous) => ({ route: archiveRoute(archive, item.parent), select: item.id, nonce: (previous?.nonce ?? 0) + 1 }))} /> : undefined}
-        addressExtra={draft ? undefined : <button type="button" className="zip-path-copy" title={tr("경로 복사")} aria-label={tr("경로 복사")} aria-haspopup="menu" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setPathMenu({ x: rect.right, y: rect.bottom + 2 }); }}><Codicon name="copy" /></button>}
+        addressExtra={draft ? undefined : <button type="button" className="zip-path-copy" title={folder ? tr("경로 복사") : tr("압축 파일 경로 복사")} aria-label={folder ? tr("경로 복사") : tr("압축 파일 경로 복사")} aria-haspopup={folder ? "menu" : undefined} onClick={(event) => {
+            // In the top folder there is only one path to copy, so no menu.
+            if (!folder) { copyPath(archive.path); return; }
+            const rect = event.currentTarget.getBoundingClientRect();
+            setPathMenu({ x: rect.right, y: rect.bottom + 2 });
+          }}><Codicon name="copy" /></button>}
         onListContextMenu={draft ? undefined : openContextMenu}
         onTreeContextMenu={draft ? undefined : openContextMenu}
         rowAction={draft ? undefined : { icon: "export", title: tr("압축 풀기") }}
         onRowMenu={draft ? undefined : (nodes, at) => setMenu({ ...at, selection: currentSelection(nodes), rename: nodes.length === 1 && editor.canEdit ? selectionRef.current ?? undefined : undefined, reveal: true })}
       />
     </div>
-    {pathMenu ? <PathCopyMenu anchor={pathMenu} archivePath={archive.path} folder={folder} onClose={() => setPathMenu(null)} /> : null}
+    {pathMenu ? <PathCopyMenu anchor={pathMenu} archivePath={archive.path} folder={folder} onCopy={copyPath} onClose={() => setPathMenu(null)} /> : null}
     {menu ? <ExtractMenu archivePath={archive.path} anchor={menu} onClose={closeMenu} selectionLabel={menu.selection?.label} onRename={menu.rename ? () => { const entry = menu.rename!; setMenu(null); onRename(entry); } : undefined} onTestArchive={menu.reveal ? () => { setMenu(null); onTest(); } : undefined} onRevealArchive={menu.reveal ? () => { setMenu(null); void revealInFolder(archive.path).catch((reason) => ConfirmDialogService.confirm({ title: tr("압축 파일 위치 열기"), message: String(reason), confirmLabel: tr("확인"), hideCancel: true })); } : undefined} onPick={(target, scope) => { const entries = scope === "selection" && menu.selection ? menu.selection.paths : undefined; setMenu(null); onExtract(target, entries); }} /> : null}
   </section>;
 }
 
-/** Small popup next to the address bar that copies the archive or the shown folder path as text. */
-function PathCopyMenu({ anchor, archivePath, folder, onClose }: { anchor: { x: number; y: number }; archivePath: string; folder: string; onClose: () => void }) {
+/** Small popup next to the address bar, inside a folder: copies the archive or the folder path as text. */
+function PathCopyMenu({ anchor, archivePath, folder, onCopy, onClose }: { anchor: { x: number; y: number }; archivePath: string; folder: string; onCopy: (text: string) => void; onClose: () => void }) {
   useEffect(() => {
     const close = () => onClose();
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -198,10 +210,10 @@ function PathCopyMenu({ anchor, archivePath, folder, onClose }: { anchor: { x: n
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("mousedown", close); window.removeEventListener("blur", close); window.removeEventListener("keydown", onKey); };
   }, [onClose]);
-  const copy = (text: string) => { onClose(); void navigator.clipboard.writeText(text).catch((reason) => console.warn("[silkZip.copyPath]", reason)); };
+  const copy = (text: string) => { onClose(); onCopy(text); };
   const separator = archivePath.includes("\\") ? "\\" : "/";
   return <div className="zip-path-menu" role="menu" style={{ left: anchor.x, top: anchor.y }} onMouseDown={(event) => event.stopPropagation()}>
     <button role="menuitem" onClick={() => copy(archivePath)}>{tr("압축 파일 경로 복사")}</button>
-    {folder ? <button role="menuitem" onClick={() => copy(`${archivePath}${separator}${folder.replace(/\//g, separator)}`)}>{tr("현재 폴더 경로 복사")}</button> : null}
+    <button role="menuitem" onClick={() => copy(`${archivePath}${separator}${folder.replace(/\//g, separator)}`)}>{tr("현재 폴더 경로 복사")}</button>
   </div>;
 }
