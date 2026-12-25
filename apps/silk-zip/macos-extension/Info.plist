@@ -8,8 +8,8 @@
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>Silk Zip Finder Extension</string>
 	<key>CFBundlePackageType</key><string>XPC!</string>
-	<key>CFBundleShortVersionString</key><string>1.1.4</string>
-	<key>CFBundleVersion</key><string>1.1.4</string>
+	<key>CFBundleShortVersionString</key><string>1.1.5</string>
+	<key>CFBundleVersion</key><string>1.1.5</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>NSExtension</key>
 	<dict>
